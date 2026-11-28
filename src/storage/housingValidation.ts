@@ -1,0 +1,63 @@
+import type { Apartment, HousingData } from '../domain/housing'
+import { validDate } from './financeValidation'
+import { parseHousingStrategies } from './transactionValidation'
+
+function obj(raw: unknown): Record<string, unknown> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('부동산 데이터 구조를 확인하세요.')
+  return raw as Record<string, unknown>
+}
+function str(raw: unknown, max = 200): string {
+  if (typeof raw !== 'string' || raw.length > max) throw new Error('부동산 텍스트를 확인하세요.')
+  return raw
+}
+function n(raw: unknown, min = 0, max = 1e14): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw < min || raw > max) throw new Error('부동산 숫자 범위를 확인하세요.')
+  return raw
+}
+function nullable(raw: unknown, min = 0, max = 1e14) { return raw === null ? null : n(raw, min, max) }
+export function parseHousing(raw: unknown): HousingData {
+  const h = obj(raw); const s = obj(h.settings)
+  if (!Array.isArray(h.apartments) || h.apartments.length > 100) throw new Error('관심 아파트는 최대 100개입니다.')
+  const seen = new Set<string>()
+  const apartments: Apartment[] = h.apartments.map(item => {
+    const a = obj(item); const id = str(a.id, 100)
+    if (!id || seen.has(id)) throw new Error('아파트 ID가 중복되거나 비어 있습니다.')
+    seen.add(id)
+    if (!Array.isArray(a.prices) || a.prices.length > 1000) throw new Error('단지별 가격은 최대 1,000개입니다.')
+    const pointIds = new Set<string>()
+    const prices = a.prices.map(point => {
+      const p = obj(point); const date = str(p.date, 10); const pointId = str(p.id, 100)
+      const now = new Date()
+      const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+      if (!validDate(date) || date > today || pointIds.has(pointId) || !pointId || typeof p.cancelled !== 'boolean') throw new Error('가격 기준일(오늘 이전)·ID·취소 여부를 확인하세요.')
+      pointIds.add(pointId)
+      const price = n(p.price, 1)
+      if (!Number.isSafeInteger(price)) throw new Error('가격은 원 단위 정수로 입력하세요.')
+      const source = str(p.source)
+      if (!source.trim()) throw new Error('가격 자료 출처를 입력하세요.')
+      return { id: pointId, date, price, source, cancelled: p.cancelled }
+    })
+    const updatedAt = str(a.updatedAt, 40)
+    if (!Number.isFinite(Date.parse(updatedAt)) || (a.dataKind !== 'user' && a.dataKind !== 'csv')) throw new Error('부동산 출처 및 갱신 일시를 확인하세요.')
+    const growth = [a.lowGrowth, a.baseGrowth, a.highGrowth].map(v => nullable(v, -99, 100))
+    if (growth.every(v => v !== null) && !(growth[0]! <= growth[1]! && growth[1]! <= growth[2]!)) throw new Error('가격 상승률은 보수 ≤ 중립 ≤ 낙관 순서여야 합니다.')
+    const name = str(a.name)
+    if (!name.trim()) throw new Error('아파트 이름을 입력하세요.')
+    return { id, name, address: str(a.address), area: n(a.area, 0.01, 500), updatedAt, dataKind: a.dataKind, prices, lowGrowth: growth[0], baseGrowth: growth[1], highGrowth: growth[2] }
+  })
+  const months = n(s.months, 1, 600)
+  if (!Number.isInteger(months)) throw new Error('대출 기간은 정수 개월로 입력하세요.')
+  const strategies = h.strategies === undefined ? [] : parseHousingStrategies(h.strategies)
+  const activeStrategyId = h.activeStrategyId === undefined || h.activeStrategyId === null ? null : str(h.activeStrategyId, 100)
+  if (activeStrategyId && !strategies.some(s => s.id === activeStrategyId)) throw new Error('적용할 주거 전략을 찾을 수 없습니다.')
+  return {
+    apartments, strategies, activeStrategyId, settings: {
+      annualIncome: nullable(s.annualIncome), ltv: nullable(s.ltv, 0, 100), dsr: nullable(s.dsr, 0, 100), dti: nullable(s.dti, 0, 100),
+      annualExistingService: nullable(s.annualExistingService), annualExistingMortgageService: nullable(s.annualExistingMortgageService), annualOtherDebtInterest: nullable(s.annualOtherDebtInterest),
+      annualRate: nullable(s.annualRate, 0, 100), stressRateAdd: nullable(s.stressRateAdd, 0, 100), months,
+      acquisitionPercent: nullable(s.acquisitionPercent, 0, 100), brokerPercent: nullable(s.brokerPercent, 0, 10),
+      fixedCosts: nullable(s.fixedCosts), reserve: nullable(s.reserve), liquidationCostPercent: nullable(s.liquidationCostPercent, 0, 100),
+      ruleAsOf: str(s.ruleAsOf, 10), ruleSource: str(s.ruleSource),
+    },
+  }
+}

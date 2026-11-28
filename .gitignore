@@ -1,0 +1,13 @@
+node_modules/
+dist/
+*.local
+.env
+.env.*
+!.env.example
+playwright-report/
+test-results/
+backups/
+*.backup.json
+.DS_Store
+*.tsbuildinfo
+.browser-profiles/
