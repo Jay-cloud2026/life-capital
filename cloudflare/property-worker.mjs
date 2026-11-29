@@ -61,18 +61,21 @@ export function createPublicPropertyWorker({ fetcher = fetch, cache } = {}) {
       if (!enabledKinds.includes(query.kind)) return reply({ error: '이 거래 종류는 아직 공개 조회가 활성화되지 않았습니다.' }, 403)
       const key = configuredKey(env.DATA_GO_KR_SERVICE_KEY)
       if (!key || !env.PROPERTY_QUOTA) return reply({ error: '공식 자료 서버 설정이 아직 완료되지 않았습니다.' }, 503)
+      let stage = 'CACHE_READ'
       try {
         const store = cache ?? globalThis.caches?.default
         const cacheUrl = new URL('/__public_property_cache', url.origin)
         cacheUrl.search = new URLSearchParams(query).toString()
         const cacheRequest = new Request(cacheUrl.href)
-        const cached = await store?.match(cacheRequest)
+        let cached
+        try { cached = await store?.match(cacheRequest) } catch { /* Cache is optional; quota is not. */ }
         if (cached) {
           const headers = new Headers(cached.headers)
           for (const [name, value] of Object.entries(cors)) headers.set(name, value)
           headers.set('Cache-Control', 'no-store')
           return new Response(cached.body, { status: 200, headers })
         }
+        stage = 'QUOTA_SERVICE'
         const quota = env.PROPERTY_QUOTA.get(env.PROPERTY_QUOTA.idFromName('all-public-property-v1'))
         const quotaResponse = await quota.fetch('https://quota.internal/reserve', { method: 'POST' })
         const decision = await quotaResponse.json()
@@ -81,7 +84,21 @@ export function createPublicPropertyWorker({ fetcher = fetch, cache } = {}) {
         }, quotaResponse.status === 429 ? 429 : 503, quotaResponse.status === 429 ? { 'Retry-After': String(Math.min(86400, Math.max(1, Number(decision.retryAfter) || 60))) } : {})
         const target = new URL(ENDPOINTS[query.kind])
         target.search = new URLSearchParams({ serviceKey: key, LAWD_CD: query.region, DEAL_YMD: query.month, pageNo: query.page, numOfRows: '100' }).toString()
-        const response = await fetcher(target, { signal: AbortSignal.timeout(15000), redirect: 'error' })
+        stage = 'UPSTREAM_FETCH'
+        const response = await fetcher(target, { signal: AbortSignal.timeout(15000), redirect: 'manual' })
+        if (response.status >= 300 && response.status < 400) {
+          let redirected
+          const location = response.headers.get('Location')
+          try { if (location) redirected = new URL(location, target) } catch { /* No untrusted URL output. */ }
+          return reply({
+            error: '공식 API가 다른 주소로 이동을 요청해 인증키 보호를 위해 자동 이동하지 않았습니다.',
+            diagnosticCode: 'UPSTREAM_REDIRECT', upstreamStatus: response.status,
+            redirectSecure: redirected?.protocol === 'https:',
+            redirectSameOrigin: redirected?.origin === target.origin,
+            redirectKnownPath: redirected?.pathname === target.pathname,
+          }, 502)
+        }
+        stage = 'UPSTREAM_BODY'
         if (!response.body) throw new Error('Missing response')
         const reader = response.body.getReader()
         const decoder = new TextDecoder()
@@ -94,9 +111,11 @@ export function createPublicPropertyWorker({ fetcher = fetch, cache } = {}) {
           raw += decoder.decode(part.value, { stream: true })
         }
         raw += decoder.decode()
+        stage = 'XML_VALIDATION'
         if (/<!DOCTYPE|<!ENTITY/i.test(raw)) throw new Error('Unsafe XML')
         const error = officialResponseError(raw)
         if (error) return reply(error, 502)
+        stage = 'UPSTREAM_STATUS'
         if (!response.ok) throw new Error('Upstream status')
         const xml = raw.replaceAll(key, '[redacted]').replaceAll(encodeURIComponent(key), '[redacted]')
         const value = { xml, ...query, page: Number(query.page), fetchedAt: new Date().toISOString(), source: ENDPOINTS[query.kind] }
@@ -107,12 +126,20 @@ export function createPublicPropertyWorker({ fetcher = fetch, cache } = {}) {
           cacheHeaders.delete('Vary')
           cacheHeaders.delete('Access-Control-Allow-Origin')
           // Await the small public cache write; errors never become cached successes.
-          await store.put(cacheRequest, new Response(JSON.stringify(value), { headers: cacheHeaders }))
+          try { await store.put(cacheRequest, new Response(JSON.stringify(value), { headers: cacheHeaders })) } catch { /* Return verified data uncached. */ }
         }
         return result
-      } catch {
+      } catch (error) {
         // Never log or return exception text: fetch errors can contain the keyed URL.
-        return reply({ error: '공식 API 응답을 가져오지 못했습니다. 제공기관 상태·승인·서버 연결을 확인하세요.' }, 502)
+        if (stage === 'UPSTREAM_FETCH') {
+          const message = typeof error?.message === 'string' ? error.message : ''
+          if (['TimeoutError', 'AbortError'].includes(error?.name) || /timed? ?out|timeout/i.test(message)) stage = 'UPSTREAM_TIMEOUT'
+          else if (/redirect/i.test(message)) stage = 'UPSTREAM_REDIRECT'
+          else if (/certificate|ssl|tls/i.test(message)) stage = 'UPSTREAM_TLS'
+          else if (/resolve|dns/i.test(message)) stage = 'UPSTREAM_DNS'
+          else if (/illegal invocation|incorrect.*this/i.test(message)) stage = 'WORKER_FETCH_BINDING'
+        }
+        return reply({ error: `공식 API 응답을 가져오지 못했습니다. 제공기관 상태·승인·서버 연결을 확인하세요. 확인 코드: ${stage}`, diagnosticCode: stage }, 502)
       }
     },
   }

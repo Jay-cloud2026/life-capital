@@ -41,7 +41,7 @@ describe('public HTTPS property Worker', () => {
       expect(target.origin).toBe('https://apis.data.go.kr')
       expect(target.searchParams.get('serviceKey')).toBe(key)
       expect(target.searchParams.get('numOfRows')).toBe('100')
-      expect(options.redirect).toBe('error')
+      expect(options.redirect).toBe('manual')
       return new Response(success.replace('</body>', `${key}${encodeURIComponent(key)}</body>`))
     })
     const response = await createPublicPropertyWorker({ fetcher }).fetch(request(), quotaEnv())
@@ -51,6 +51,44 @@ describe('public HTTPS property Worker', () => {
     expect(text).not.toContain(key)
     expect(text).not.toContain(encodeURIComponent(key))
     expect(text).toContain('[redacted]')
+  })
+  it('never follows redirects or exposes their keyed locations', async () => {
+    for (const location of [`http://apis.data.go.kr/unsafe?serviceKey=${key}`, `https://evil.test/?serviceKey=${key}`, null]) {
+      const fetcher = vi.fn(async () => new Response(null, {
+        status: 302, headers: location ? { Location: location } : {},
+      }))
+      const response = await createPublicPropertyWorker({ fetcher }).fetch(request(), quotaEnv())
+      expect(response.status).toBe(502)
+      const data = await response.json()
+      expect(data.diagnosticCode).toBe('UPSTREAM_REDIRECT')
+      expect(data.redirectSameOrigin).toBe(false)
+      expect(data.redirectKnownPath).toBe(false)
+      expect(JSON.stringify(data)).not.toContain(key)
+      expect(JSON.stringify(data)).not.toContain('evil.test')
+      expect(fetcher).toHaveBeenCalledTimes(1)
+    }
+  })
+  it('returns verified results when optional cache operations fail', async () => {
+    const cache = {
+      match: async () => { throw new Error('Cache unavailable') },
+      put: async () => { throw new Error('Cache unavailable') },
+    }
+    const response = await createPublicPropertyWorker({
+      cache, fetcher: async () => new Response(success),
+    }).fetch(request(), quotaEnv())
+    expect(response.status).toBe(200)
+    expect((await response.json()).xml).toBe(success)
+  })
+  it('reports only fixed diagnostic codes for upstream exceptions', async () => {
+    for (const [message, code] of [['redirect ' + key, 'UPSTREAM_REDIRECT'], ['TLS ' + key, 'UPSTREAM_TLS'],
+      ['DNS ' + key, 'UPSTREAM_DNS'], ['timeout ' + key, 'UPSTREAM_TIMEOUT']]) {
+      const response = await createPublicPropertyWorker({
+        fetcher: async () => { throw new Error(message) },
+      }).fetch(request(), quotaEnv())
+      const data = await response.json()
+      expect(data.diagnosticCode).toBe(code)
+      expect(JSON.stringify(data)).not.toContain(key)
+    }
   })
   it('caches only successful public data, never keys in cache URLs', async () => {
     const cache = memoryCache()
