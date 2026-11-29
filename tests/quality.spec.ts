@@ -1,7 +1,51 @@
 import { expect, test } from '@playwright/test'
 import { createEmptyState } from '../src/domain/defaults'
 
+test('responsive navigation stays usable at narrow widths and at the bottom of the page', async ({ page, isMobile }) => {
+  if (isMobile) await page.setViewportSize({ width: 320, height: 640 })
+  await page.goto('/')
+  await page.getByRole('button', { name: '나중에 설정', exact: true }).click()
+  const quick = page.getByRole('navigation', { name: '모바일 빠른 메뉴' })
+  if (!isMobile) {
+    await expect(quick).toHaveCount(0)
+    const sidebar = page.locator('.sidebar')
+    await expect(sidebar).toBeVisible()
+    expect((await sidebar.boundingBox())?.x).toBe(0)
+    return
+  }
+
+  await expect(quick).toBeVisible()
+  await expect(quick.getByRole('button', { name: '홈', exact: true })).toHaveAttribute('aria-current', 'page')
+  const bottom = (await quick.boundingBox())!
+  expect(bottom.y + bottom.height).toBeCloseTo(640, 0)
+  expect((await quick.getByRole('button', { name: '자산', exact: true }).boundingBox())!.height).toBeGreaterThanOrEqual(44)
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+  expect((await page.locator('.page-footer').boundingBox())!.y + (await page.locator('.page-footer').boundingBox())!.height).toBeLessThan(bottom.y)
+  await quick.getByRole('button', { name: '부동산', exact: true }).click()
+  await expect(page.locator('h1')).toHaveText('부동산 시장')
+  await expect(quick.getByRole('button', { name: '부동산', exact: true })).toHaveAttribute('aria-current', 'page')
+  const month = page.getByLabel('공식 조회 계약 월', { exact: true })
+  await expect(month).toHaveCSS('font-size', '16px')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
+  const more = quick.getByRole('button', { name: '더보기 메뉴 열기', exact: true })
+  await more.click()
+  const menu = page.getByRole('dialog', { name: '전체 메뉴' })
+  await expect(menu).toBeVisible()
+  await expect(menu.getByRole('button', { name: '메뉴 닫기', exact: true })).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(more).toBeFocused()
+  await more.click()
+  await menu.getByRole('button', { name: '설정', exact: true }).click()
+  await expect(page.locator('h1')).toHaveText('설정')
+  await expect(menu).toHaveCount(0)
+  await page.setViewportSize({ width: 844, height: 390 })
+  await expect(quick).toBeVisible()
+  await expect(page.locator('.sidebar')).toBeHidden()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(844)
+})
+
 test('every menu renders without client errors or third-party requests', async ({ page, isMobile }) => {
+  if (isMobile) await page.setViewportSize({ width: 320, height: 640 })
   const errors: string[] = []; const external: string[] = []
   page.on('pageerror', error => errors.push(error.message))
   page.on('request', request => { if (!['127.0.0.1', 'localhost'].includes(new URL(request.url()).hostname)) external.push(request.url()) })
@@ -12,7 +56,8 @@ test('every menu renders without client errors or third-party requests', async (
     if (isMobile) await page.getByRole('button', { name: '메뉴 열기' }).click()
     await page.getByRole('navigation').getByRole('button', { name: title, exact: true }).click()
     await expect(page.locator('.page-heading h1')).toHaveText(title)
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    if (!['실제 기록', '설정'].includes(title)) await expect(page.locator('.finance-workspace').first()).toBeVisible()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), title).toBe(true)
   }
   expect(errors).toEqual([])
   expect(external).toEqual([])

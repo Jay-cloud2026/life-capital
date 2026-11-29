@@ -93,7 +93,7 @@
 .property-row > div { flex: 1; min-width: 0; }
 .property-row p { color: var(--muted); font-size: 10px; margin-top: 5px; overflow-wrap: anywhere; }
 .property-row > strong { font-size: 17px; white-space: nowrap; }
-@media (max-width: 760px) {
+@media (max-width: 760px), (max-width: 950px) and (pointer: coarse) {
   .snapshot-list > div { flex-wrap: wrap; gap: 8px; }
   .snapshot-list > div > span { font-size: 9px; margin-left: 0; }
   .timeline-list > article { gap: 16px; }
@@ -105,7 +105,7 @@
   .projection-config { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .balance-milestones { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
 }
-@media (max-width: 760px) {
+@media (max-width: 760px), (max-width: 950px) and (pointer: coarse) {
   .projection-config { gap: 10px; }
   .projection-config .field > span { min-height: 29px; }
   .projection-chart { height: 255px; margin-left: -20px; margin-right: -8px; }
@@ -127,7 +127,7 @@
   .finance-columns { grid-template-columns: 1fr; }
   .page-tabs button { padding: 8px 12px; }
 }
-@media (max-width: 760px) {
+@media (max-width: 760px), (max-width: 950px) and (pointer: coarse) {
   .finance-workspace { gap: 16px; }
   .finance-controls { gap: 12px; }
   .page-tabs { width: 100%; }

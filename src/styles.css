@@ -104,7 +104,7 @@ h2 { font-size: 16px; font-weight: 650; letter-spacing: -.4px; }
 .sun-icon { display: none; }
 [data-theme="dark"] .sun-icon { display: block; }
 [data-theme="dark"] .moon-icon { display: none; }
-.mobile-menu, .mobile-close, .nav-scrim { display: none; }
+.mobile-nav, .mobile-close, .nav-scrim { display: none; }
 
 /* Overview */
 main { max-width: 1590px; margin: 0 auto; padding: 35px 38px 0; }
@@ -346,17 +346,7 @@ input::placeholder { color: var(--muted); opacity: .7; }
   .page-footer { font-size: 8px; }
   .page-footer > span > span { display: none; }
 }
-@media (max-width: 760px) {
-  .sidebar { width: 250px; transform: translateX(-100%); transition: transform .2s ease; }
-  .sidebar.open { transform: translateX(0); }
-  .brand { font-size: 15px; padding-left: 24px; padding-top: 25px; }
-  .brand small { letter-spacing: 1.7px; font-size: 7px; }
-  .workspace-label { margin: 0 17px 23px; font-size: 10px; }
-  .sidebar nav { padding: 0 14px; }
-  .nav-item { font-size: 12px; min-height: 40px; }
-  .nav-planned { font-size: 9px; }
-  .mobile-close { display: inline-flex; position: absolute; right: 5px; top: 4px; padding: 5px; }
-  .mobile-menu { display: inline-flex; padding: 8px 7px 8px 0; }
+@media (max-width: 760px), (max-width: 950px) and (pointer: coarse) {
   .nav-scrim { display: block; position: fixed; inset: 0; z-index: 29; border: none; background: rgb(8 17 34 / .45); }
   .main-shell { margin-left: 0; }
   .topbar { height: 59px; padding: 0 18px; position: sticky; top: 0; z-index: 20; }

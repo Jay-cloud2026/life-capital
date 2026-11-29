@@ -21,7 +21,7 @@ test('AFTR. identity, metadata and prior storage survive rebranding', async ({ p
   await expect(page.locator('.hero-description')).toContainText('아직 오지 않은 내일을 시뮬레이션하세요.')
   await expect(page.locator('.wealth-number')).toContainText('1,234.6만 원')
   await expect(page.getByRole('link', { name: 'AFTR. 홈으로', exact: true })).toBeVisible()
-  if (isMobile) await page.getByRole('button', { name: '메뉴 열기', exact: true }).click()
+  if (isMobile) await page.getByRole('button', { name: '더보기 메뉴 열기', exact: true }).click()
   await expect(page.getByRole('link', { name: 'AFTR. 홈', exact: true })).toBeVisible()
   await page.getByRole('navigation').getByRole('button', { name: '설정', exact: true }).click()
   await expect(page.locator('.brand-about')).toContainText('애프터(After)')

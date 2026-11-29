@@ -66,6 +66,13 @@ const groups: { title: string; pages: Page[] }[] = [
   ] },
 ]
 const pages = groups.flatMap(group => group.pages)
+const mobileQuery = '(max-width: 760px), (max-width: 950px) and (pointer: coarse)'
+const mobilePages = [
+  { id: 'home', label: '홈', icon: Home },
+  { id: 'assets', label: '자산', icon: Wallet },
+  { id: 'projection', label: '미래', icon: TrendingUp },
+  { id: 'market', label: '부동산', icon: Building2 },
+]
 const assetKinds = [
   { key: 'cash', label: '현금 및 예적금', color: 'var(--chart-primary)' },
   { key: 'investments', label: '금융투자', color: 'var(--chart-secondary)' },
@@ -97,6 +104,7 @@ export default function App() {
   const [recordOpen, setRecordOpen] = useState(false)
   const [recordDraft, setRecordDraft] = useState<{ month: string; assets: number | null; debt: number | null }>({ month: localMonth(), assets: null, debt: null })
   const fileRef = useRef<HTMLInputElement>(null)
+  const menuButton = useRef<HTMLButtonElement>(null)
   const selectedUser = demo ? demoData : state.user
   // Supports a page that remained open through a development hot update.
   const user = selectedUser.wealth && selectedUser.simulation?.housing?.strategies && selectedUser.simulation?.analysis?.monteCarlo ? selectedUser : {
@@ -182,19 +190,13 @@ export default function App() {
     return () => window.clearTimeout(timer)
   }, [toast])
   useEffect(() => {
-    const query = window.matchMedia('(max-width: 760px)')
-    const sidebar = document.querySelector<HTMLElement>('.sidebar')!
-    function apply() {
-      sidebar.inert = query.matches && !mobileOpen
-      if (!query.matches) setMobileOpen(false)
-    }
-    apply()
-    query.addEventListener('change', apply)
-    return () => { query.removeEventListener('change', apply); sidebar.inert = false }
-  }, [mobileOpen])
+    const query = window.matchMedia(mobileQuery)
+    const closeOnDesktop = () => { if (!query.matches) setMobileOpen(false) }
+    query.addEventListener('change', closeOnDesktop)
+    return () => query.removeEventListener('change', closeOnDesktop)
+  }, [])
   useEffect(() => {
     if (!mobileOpen) return
-    const previous = document.activeElement as HTMLElement | null
     const main = document.querySelector<HTMLElement>('.main-shell')!
     const sidebar = document.querySelector<HTMLElement>('.sidebar')!
     const overflow = document.body.style.overflow
@@ -215,7 +217,7 @@ export default function App() {
       main.inert = false
       document.body.style.overflow = overflow
       document.removeEventListener('keydown', keydown)
-      previous?.focus()
+      menuButton.current?.focus({ preventScroll: true })
     }
   }, [mobileOpen])
 
@@ -329,14 +331,14 @@ export default function App() {
   ]
 
   return <div className="app-shell">
-    {mobileOpen && <button className="nav-scrim" aria-label="메뉴 닫기" onClick={() => setMobileOpen(false)} />}
-    <aside className={`sidebar ${mobileOpen ? 'open' : ''}`} aria-label="주 메뉴">
+    {mobileOpen && <div className="nav-scrim" aria-hidden="true" onClick={() => setMobileOpen(false)} />}
+    <aside id="main-navigation" className={`sidebar ${mobileOpen ? 'open' : ''}`} role={mobileOpen ? 'dialog' : undefined} aria-modal={mobileOpen || undefined} aria-label="전체 메뉴">
       <a className="brand" href="#home" aria-label="AFTR. 홈" onClick={e => { e.preventDefault(); navigate('home') }}>
         <span className="wordmark">AFTR.</span><small>See what comes next.</small>
       </a>
       <button className="mobile-close icon-button" aria-label="메뉴 닫기" onClick={() => setMobileOpen(false)}><X size={20} /></button>
       <div className="workspace-label"><div>나의 재무 설계<small>오늘부터, 다음의 나까지.</small></div><ShieldCheck size={15} /></div>
-      <nav>{groups.map(group => <section className="nav-group" key={group.title}>
+      <nav aria-label="전체 메뉴">{groups.map(group => <section className="nav-group" key={group.title}>
         <h2>{group.title}</h2>
         {group.pages.map(page => <button key={page.id} className={`nav-item ${pageId === page.id ? 'active' : ''}`} onClick={() => navigate(page.id)} aria-current={pageId === page.id ? 'page' : undefined}>
           <page.icon size={17} strokeWidth={1.7} /><span>{page.title}</span>
@@ -348,7 +350,7 @@ export default function App() {
 
     <div className="main-shell">
       <header className="topbar">
-        <div className="breadcrumb"><button className="icon-button mobile-menu" aria-label="메뉴 열기" aria-expanded={mobileOpen} onClick={() => setMobileOpen(true)}><Menu size={21} /></button><a className="topbar-wordmark" href="#home" aria-label="AFTR. 홈으로" onClick={e => { e.preventDefault(); navigate('home') }}>AFTR.</a><ChevronRight size={14} /><strong>{currentPage.title}</strong></div>
+        <div className="breadcrumb"><a className="topbar-wordmark" href="#home" aria-label="AFTR. 홈으로" onClick={e => { e.preventDefault(); navigate('home') }}>AFTR.</a><ChevronRight size={14} /><strong>{currentPage.title}</strong></div>
         <div className="toolbar">
           <span className={`save-state ${storageError ? 'error' : ''}`}><span />{storageError ? '저장 확인 필요' : '로컬 자동 저장'}</span>
           <button className={`demo-toggle ${demo ? 'selected' : ''}`} onClick={toggleDemo} aria-pressed={demo}><FlaskConical size={14} /><span>{demo ? '데모 종료' : '데모 보기'}</span></button>
@@ -465,6 +467,15 @@ export default function App() {
         </section>}
         <footer className="page-footer"><span className="footer-brand">AFTR. <span>See what comes next.</span></span><span>오늘의 선택, 내일의 자산. · 로컬 우선 설계</span></footer>
       </main>
+      <nav className="mobile-nav" aria-label="모바일 빠른 메뉴">
+        {mobilePages.map(({ id, label, icon: Icon }) => <button key={id} onClick={() => navigate(id)} aria-current={pageId === id ? 'page' : undefined}>
+          <Icon size={21} strokeWidth={1.7} aria-hidden="true" /><span>{label}</span>
+        </button>)}
+        <button ref={menuButton} className={mobilePages.some(page => page.id === pageId) ? undefined : 'active'} aria-label="더보기 메뉴 열기"
+          aria-haspopup="dialog" aria-controls="main-navigation" aria-expanded={mobileOpen} onClick={() => setMobileOpen(true)}>
+          <Menu size={21} strokeWidth={1.7} aria-hidden="true" /><span>더보기</span>
+        </button>
+      </nav>
     </div>
     {(editing || onboarding) && <Modal title={onboarding ? '나의 첫 번째 재무 스페이스' : demo ? '데모 기본 정보' : '내 기본 정보'} onClose={() => onboarding ? skipOnboarding() : setEditing(false)} wide><ProfileForm profile={p} onboarding={onboarding} onSave={saveProfile} onSkip={() => onboarding ? skipOnboarding() : setEditing(false)} /></Modal>}
     {confirm && <Modal title={confirm === 'reset' ? '모든 데이터를 초기화할까요?' : '백업으로 복원할까요?'} onClose={() => { setConfirm(null); setPendingRestore(null) }}><div className="form-body"><p>{confirm === 'reset' ? '이 브라우저의 실제 금융정보, 월별 기록, 화면 설정이 삭제됩니다. 이 작업은 되돌릴 수 없습니다.' : '현재 실제 정보와 기록이 백업 내용으로 교체됩니다. 현재 데이터를 먼저 백업했는지 확인하세요.'}</p>{confirm === 'restore' && pendingRestore && <p className="muted">백업 기준: {new Date(pendingRestore.updatedAt).toLocaleString('ko-KR')} · 자산 기록 {pendingRestore.user.records.length}건</p>}</div><div className="modal-footer"><button className="button secondary" onClick={() => { setConfirm(null); setPendingRestore(null) }}>취소</button><button className={`button ${confirm === 'reset' ? 'danger' : 'primary'}`} onClick={performConfirm}>{confirm === 'reset' ? '전체 초기화' : '복원 실행'}</button></div></Modal>}

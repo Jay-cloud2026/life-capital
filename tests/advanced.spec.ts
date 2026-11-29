@@ -21,7 +21,7 @@ async function seed(page: Page) {
   await page.goto('/')
 }
 async function navigate(page: Page, title: string, mobile: boolean) {
-  if (mobile) await page.getByRole('button', { name: '메뉴 열기', exact: true }).click()
+  if (mobile) await page.getByRole('button', { name: '더보기 메뉴 열기', exact: true }).click()
   await page.getByRole('navigation').getByRole('button', { name: title, exact: true }).click()
 }
 test('a housing purchase plan transforms cash into property without changing actual accounts', async ({ page, isMobile }) => {

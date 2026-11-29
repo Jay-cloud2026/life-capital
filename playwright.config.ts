@@ -17,7 +17,7 @@ export default defineConfig({
   use: { baseURL, trace: 'retain-on-failure', locale: 'ko-KR', colorScheme: 'light' },
   projects: [
     { name: 'desktop', use: { ...devices['Desktop Chrome'] } },
-    { name: 'mobile', use: { ...devices['iPhone 13'], defaultBrowserType: 'chromium' } },
+    { name: 'mobile', use: { ...devices['Pixel 7'] } },
     ...(crossBrowser ? [
       { name: 'firefox', use: { ...devices['Desktop Firefox'], ...(firefoxHome ? { launchOptions: { env: { ...process.env, CFFIXED_USER_HOME: firefoxHome } } } : {}) } },
       { name: 'webkit', use: { ...devices['Desktop Safari'] } },
