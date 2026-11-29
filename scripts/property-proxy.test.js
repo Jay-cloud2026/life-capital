@@ -25,7 +25,7 @@ describe('credential-isolated loopback public-data proxy', () => {
   })
   it('rejects missing credentials, foreign browser origins and nonlocal hosts without upstream calls', async () => {
     let calls = 0
-    const server = createPropertyProxy({ fetcher: async () => { calls++; throw new Error() } })
+    const server = createPropertyProxy({ serviceKey: '', fetcher: async () => { calls++; throw new Error() } })
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
     const { port } = server.address()
     // Host must match configured proxy port, not merely any loopback header.
@@ -42,20 +42,21 @@ describe('credential-isolated loopback public-data proxy', () => {
   })
   it('calls only the fixed upstream, encodes keys once, redacts returned keys and caches public data', async () => {
     let calls = 0
-    const key = 'test-only+/secret'
+    const key = 'syntheticTestOnly+/secret'
     const server = createPropertyProxy({ serviceKey: key, fetcher: async target => {
       calls++
       expect(target.origin).toBe('https://apis.data.go.kr')
       expect(target.searchParams.get('serviceKey')).toBe(key)
       expect(target.searchParams.get('numOfRows')).toBe('100')
-      return new Response(`<response><header><resultCode>000</resultCode></header><body>${key}</body></response>`)
+      return new Response(`<response><header><resultCode>000</resultCode></header><body><totalCount>0</totalCount>${key}</body></response>`)
     } })
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
     try {
       const url = `http://127.0.0.1:${server.address().port}/api/property?region=11680&month=202611`
       const first = await get(url, { Host: '127.0.0.1:8787' })
       expect(first.status).toBe(200)
-      expect(first.data.xml).not.toContain(key)
+      expect(JSON.stringify(first.data)).not.toContain(key)
+      expect(first.data.rows).toEqual([])
       expect((await get(url, { Host: '127.0.0.1:8787' })).data).toEqual(first.data)
       expect(calls).toBe(1)
     } finally { await new Promise(resolve => server.close(resolve)) }
@@ -71,7 +72,7 @@ describe('credential-isolated loopback public-data proxy', () => {
   })
   it('does not cache a service error returned over HTTP 200 and permits recovery', async () => {
     let calls = 0
-    const server = createPropertyProxy({ serviceKey: 'test-only-key', fetcher: async () => {
+    const server = createPropertyProxy({ serviceKey: 'syntheticTestOnlyKey', fetcher: async () => {
       calls++
       return new Response(calls === 1
         ? '<OpenAPI_ServiceResponse><cmmMsgHeader><returnReasonCode>04</returnReasonCode></cmmMsgHeader></OpenAPI_ServiceResponse>'
@@ -90,7 +91,7 @@ describe('credential-isolated loopback public-data proxy', () => {
       try {
         const second = await get(url, headers)
         expect(second.status).toBe(200)
-        expect(second.data.xml).toContain('<resultCode>000</resultCode>')
+        expect(second.data.totalCount).toBe(0)
         expect(calls).toBe(2)
         expect((await get(url, headers)).status).toBe(200)
         expect(calls).toBe(2)

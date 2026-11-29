@@ -49,7 +49,7 @@ const groups: { title: string; pages: Page[] }[] = [
     { id: 'loans', title: '대출 및 부채', icon: CreditCard, phase: 3, description: '대출별 상환 스케줄과 중도상환 전략을 비교합니다.' },
   ] },
   { title: 'REAL ESTATE', pages: [
-    { id: 'market', title: '부동산 시장', icon: BarChart3, phase: 5, description: '수동/CSV 기록과 선택형 로컬 프록시로 공식 실거래를 조회합니다. 실제 API 사용에는 승인 키와 서버 설정이 필요합니다.' },
+    { id: 'market', title: '부동산 시장', icon: BarChart3, phase: 5, description: '지역과 계약 월별로 아파트 실거래를 확인하고, 관심 단지의 가격을 재무 계획에 반영합니다.' },
     { id: 'apartments', title: '관심 아파트', icon: Building2, phase: 5, description: '단지와 전용면적별 실거래를 구분해 관심 아파트를 관리합니다.' },
     { id: 'housing', title: '주택 구매 시뮬레이션', icon: Landmark, phase: 5, description: '가용 자기자본, 대출 한도, 거래 비용, 상환 능력을 함께 계산합니다.' },
   ] },

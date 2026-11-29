@@ -2,8 +2,10 @@ import { lazy, Suspense, useMemo, useRef, useState } from 'react'
 import { Download, Plus, Trash2, Upload } from 'lucide-react'
 import type { UserData } from '../domain/types'
 import type { Apartment, HousingSettings } from '../domain/housing'
+import type { OfficialTrade } from '../domain/propertyMarket'
 import type { SimulationData } from '../domain/simulation'
 import { housingBudget, latestPrice, priceAt } from '../engines/housing'
+import { annuityPayment } from '../engines/loan'
 import { projectCurrent } from '../engines/projection'
 import { money } from '../lib/format'
 import { CSV_HEADER, importPropertyCsv } from '../storage/propertyCsv'
@@ -15,27 +17,65 @@ const OfficialPropertyPanel = lazy(() => import('./OfficialPropertyPanel'))
 const PropertyTaxPanel = lazy(() => import('./PropertyTaxPanel'))
 const CapitalGainsPanel = lazy(() => import('./CapitalGainsPanel'))
 type Draft = { id: string; name: string; address: string; area: number | null; price: number | null; date: string; source: string }
+const officialSource = '국토교통부 아파트 매매 실거래가 상세 자료'
+const sourceNames = { official: '공식 실거래 저장', csv: 'CSV 입력', user: '사용자 입력' }
 
 export default function RealEstatePage({ user, mode, hidden, onChange }: { user: UserData; mode: 'market' | 'apartments' | 'housing'; hidden: boolean; onChange: (value: SimulationData) => boolean }) {
   const sim = user.simulation; const housing = sim.housing; const settings = housing.settings
   const [draft, setDraft] = useState<Draft | null>(null)
   const [selected, setSelected] = useState('')
+  const [comparisonId, setComparisonId] = useState('')
+  const [customGrowth, setCustomGrowth] = useState<number | null>(null)
+  const [budgetScenario, setBudgetScenario] = useState('base')
   const [search, setSearch] = useState('')
   const [error, setError] = useState('')
   const [removing, setRemoving] = useState<string | null>(null)
   const file = useRef<HTMLInputElement>(null)
   const apartment = housing.apartments.find(a => a.id === selected) ?? housing.apartments[0]
+  const alternate = housing.apartments.find(a => a.id === comparisonId && a.id !== apartment?.id)
+  const scenarios = [
+    { id: 'down', label: '하락', rate: -3 },
+    { id: 'low', label: '보수적', rate: apartment?.lowGrowth ?? null },
+    { id: 'base', label: '기준', rate: apartment?.baseGrowth ?? null },
+    { id: 'high', label: '낙관적', rate: apartment?.highGrowth ?? null },
+    { id: 'custom', label: '직접 설정', rate: customGrowth },
+  ]
+  const activeScenario = scenarios.find(item => item.id === budgetScenario)!
   const projection = useMemo(() => projectCurrent(user), [user])
   const comparison = apartment ? projection.rows.map(r => {
-    const price = priceAt(apartment, r.month, apartment.baseGrowth)
+    const price = priceAt(apartment, r.month, activeScenario.rate)
     const budget = price === null ? null : housingBudget(settings, r.housingEquity, r.income, r.expenses, price)
     return { row: r, price, budget }
   }) : []
   const firstPossible = comparison.find(c => c.budget?.feasible)
+  const purchase = firstPossible?.budget
   const fmt = (value: number | null) => money(value, hidden)
   const setHousing = (patch: Partial<typeof housing>) => onChange({ ...sim, housing: { ...housing, ...patch } })
   const setSetting = (patch: Partial<HousingSettings>) => setHousing({ settings: { ...settings, ...patch } })
   function add() { setError(''); setDraft({ id: newId(), name: '', address: '', area: null, price: null, date: `${thisMonth()}-01`, source: '사용자 입력' }) }
+  function saveOfficial(rows: OfficialTrade[], address: string) {
+    const first = rows[0]
+    if (!first) return false
+    const found = housing.apartments.find(a => a.name === first.name && a.address === address && a.area === first.area)
+    const prices = new Map(found?.prices.map(point => [point.id, point]))
+    const occurrences = new Map<string, number>()
+    // Reimporting the same public records updates cancellations instead of duplicating data.
+    for (const row of [...rows].sort((a, b) => Number(a.cancelled) - Number(b.cancelled))) {
+      const key = `official:${row.date}:${row.price}:${row.floor ?? 'unknown'}`
+      const occurrence = (occurrences.get(key) ?? 0) + 1
+      occurrences.set(key, occurrence)
+      const id = `${key}:${occurrence}`
+      prices.set(id, { id, date: row.date, price: row.price, source: officialSource, cancelled: row.cancelled })
+    }
+    const entry: Apartment = {
+      id: found?.id ?? newId(), name: first.name, address, area: first.area, prices: [...prices.values()],
+      dataKind: 'official', updatedAt: new Date().toISOString(),
+      lowGrowth: found ? found.lowGrowth : 0, baseGrowth: found ? found.baseGrowth : 2, highGrowth: found ? found.highGrowth : 4,
+    }
+    const ok = setHousing({ apartments: found ? housing.apartments.map(a => a.id === found.id ? entry : a) : [...housing.apartments, entry] })
+    if (ok) setSelected(entry.id)
+    return ok
+  }
   async function importCsv(input?: File) {
     if (!input) return
     try {
@@ -46,9 +86,7 @@ export default function RealEstatePage({ user, mode, hidden, onChange }: { user:
   }
   if (hidden) return <PrivacyCover />
   return <div className="finance-workspace">
-    <div className="notice">공식 시세 API 미연결 · 현재 가격은 사용자 입력/CSV입니다. 실제 시세를 자동 제공하지 않으며, 가격 상승률은 통계 예측이 아닌 사용자 시나리오입니다.</div>
-    {mode === 'market' && <section className="panel editor-panel"><h2>데이터 연결 상태</h2><p className="small-note">2026-11-26 공식 공공데이터포털에서 매매 상세·전월세 API의 존재, 무료/XML/REST, 서비스키 인증과 지역코드·계약월 조회 방식을 확인했습니다. 계정별 호출 한도는 인증 후 추가 확인이 필요합니다.</p><div className="button-row"><a className="button secondary" href="https://www.data.go.kr/data/15126468/openapi.do" target="_blank" rel="noreferrer">국토교통부 매매 상세 API</a><a className="button secondary" href="https://www.data.go.kr/data/15126474/openapi.do" target="_blank" rel="noreferrer">국토교통부 전월세 API</a></div><p className="small-note">API 연결에는 서비스키와 서버/서버리스 프록시가 필요합니다. 키를 브라우저·공개 저장소에 저장하지 않습니다. 거래량·가격지수·입주 물량·개발 계획은 확보된 데이터가 없어 표시하지 않습니다.</p></section>}
-    {mode === 'market' && <Suspense fallback={<p>공식 자료 조회기 불러오는 중…</p>}><OfficialPropertyPanel /></Suspense>}
+    {mode === 'market' && <Suspense fallback={<p>공식 자료 조회기 불러오는 중…</p>}><OfficialPropertyPanel onSave={saveOfficial} /></Suspense>}
     {mode === 'housing' && <Suspense fallback={<p>취득세 계산기 불러오는 중…</p>}><PropertyTaxPanel /></Suspense>}
     {mode === 'housing' && <Suspense fallback={<p>양도세 계산기 불러오는 중…</p>}><CapitalGainsPanel /></Suspense>}
     {mode !== 'housing' && <section className="panel editor-panel"><div className="inline-heading"><h2>관심 단지 · 전용면적별 기록</h2><div className="button-row no-margin"><button className="button secondary" onClick={() => { const url = URL.createObjectURL(new Blob([CSV_HEADER], { type: 'text/csv' })); const a = document.createElement('a'); a.href = url; a.download = 'apartment-template.csv'; a.click(); URL.revokeObjectURL(url) }}><Download size={14} />CSV 양식</button><button className="button secondary" onClick={() => file.current?.click()}><Upload size={14} />CSV 불러오기</button><button className="button primary" onClick={add}><Plus size={14} />단지·가격 등록</button></div></div>
@@ -57,11 +95,28 @@ export default function RealEstatePage({ user, mode, hidden, onChange }: { user:
       <p className="small-note">CSV 가격은 원 단위이며 면적별로 분리합니다. 동일 자료 재가져오기는 중복을 제거하고 취소 자료는 가격 기준에서 제외합니다.</p>
       {housing.apartments.filter(a => `${a.name} ${a.address}`.includes(search)).map(a => {
         const latest = latestPrice(a); const valid = a.prices.filter(p => !p.cancelled)
-        return <article className="property-row" key={a.id}><div><button className="text-button" onClick={() => setSelected(a.id)}>{a.name} · {a.area}㎡</button><p>{a.address || '주소 미입력'} · {a.dataKind === 'csv' ? 'CSV 입력' : '사용자 입력'}</p><p>기준일 {latest?.date ?? '유효 가격 없음'} · 갱신 {new Date(a.updatedAt).toLocaleDateString('ko-KR')} · {valid.length}건{valid.length < 3 ? ' · 데이터 부족' : ''}</p><p>출처: {latest?.source ?? '없음'}</p></div><strong>{fmt(latest?.price ?? null)}</strong><button className="icon-button" aria-label={`${a.name} ${a.area}제곱미터 삭제`} onClick={() => setRemoving(a.id)}><Trash2 size={14} /></button></article>
+        return <article className="property-row" key={a.id}><div><button className="text-button" onClick={() => setSelected(a.id)}>{a.name} · {a.area}㎡</button><p>{a.address || '주소 미입력'} · {sourceNames[a.dataKind]}</p><p>기준일 {latest?.date ?? '유효 가격 없음'} · 갱신 {new Date(a.updatedAt).toLocaleDateString('ko-KR')} · {valid.length}건{valid.length < 3 ? ' · 데이터 부족' : ''}</p><p>출처: {latest?.source ?? '없음'}</p></div><strong>{fmt(latest?.price ?? null)}</strong><button className="icon-button" aria-label={`${a.name} ${a.area}제곱미터 삭제`} onClick={() => setRemoving(a.id)}><Trash2 size={14} /></button></article>
       })}
       {!housing.apartments.length && <p className="empty-copy">등록된 단지가 없습니다. 임의의 실거래가를 생성하지 않습니다.</p>}
     </section>}
-    {apartment && <section className="panel editor-panel"><SelectField label="분석할 단지 및 전용면적" value={apartment.id} onChange={setSelected}>{housing.apartments.map(a => <option value={a.id} key={a.id}>{a.name} · {a.area}㎡</option>)}</SelectField><h2>미래 가격 범위</h2><div className="form-grid">{(['lowGrowth', 'baseGrowth', 'highGrowth'] as const).map((key, i) => <DecimalField key={key} label={`${['보수적', '중립적', '낙관적'][i]} 연 가격 상승률`} min={-99} value={apartment[key]} onChange={v => setHousing({ apartments: housing.apartments.map(a => a.id === apartment.id ? { ...a, [key]: v } : a) })} />)}</div><div className="balance-milestones">{[1, 3, 5, 10, 20].map(year => <div key={year}><span>{year}년 뒤 중립 가격</span><strong>{fmt(latestPrice(apartment) && apartment.baseGrowth !== null ? latestPrice(apartment)!.price * (1 + apartment.baseGrowth / 100) ** year : null)}</strong></div>)}</div><p className="small-note">최신 유효 입력 기준일부터의 단순 복리입니다. 과거 상승률이 미래에도 유지된다는 보장은 없습니다. AI·통계 모델이 아닙니다.</p></section>}
+    {apartment && <section className="panel editor-panel">
+      <h2>관심 아파트 · 가격 시나리오</h2>
+      <SelectField label="분석할 단지 및 전용면적" value={apartment.id} onChange={setSelected}>{housing.apartments.map(a => <option value={a.id} key={a.id}>{a.name} · {a.area}㎡</option>)}</SelectField>
+      <p className="small-note">기준 기록: {latestPrice(apartment)?.date ?? '미입력'} · {fmt(latestPrice(apartment)?.price ?? null)} · {latestPrice(apartment)?.source ?? '출처 미입력'}</p>
+      {housing.apartments.length > 1 && <SelectField label="비교할 관심 아파트" value={alternate?.id ?? ''} onChange={setComparisonId}><option value="">선택 안 함</option>
+        {housing.apartments.filter(a => a.id !== apartment.id).map(a => <option key={a.id} value={a.id}>{a.name} · {a.area}㎡</option>)}
+      </SelectField>}
+      {alternate && <p className="small-note">{alternate.name} · {alternate.area}㎡ · {latestPrice(alternate)?.date ?? '날짜 미입력'} · {fmt(latestPrice(alternate)?.price ?? null)}. 전용면적·기준일이 서로 다를 수 있습니다.</p>}
+      <details><summary>상승률과 기간별 예상 가격</summary>
+        <div className="form-grid">{(['lowGrowth', 'baseGrowth', 'highGrowth'] as const).map((key, i) => <DecimalField key={key} label={`${['보수적', '기준', '낙관적'][i]} 연 가격 상승률`} min={-99} max={100} value={apartment[key]} onChange={v => setHousing({ apartments: housing.apartments.map(a => a.id === apartment.id ? { ...a, [key]: v } : a) })} />)}
+          <DecimalField label="직접 설정 연 가격 상승률" min={-99} max={100} value={customGrowth} onChange={setCustomGrowth} />
+        </div>
+        <div className="table-scroll"><table><thead><tr><th>가정 (연)</th>{[1, 3, 5, 10, 20].map(year => <th key={year}>{year}년 후</th>)}</tr></thead><tbody>
+          {scenarios.map(({ id, label, rate }) => <tr key={id}><th>{label} {rate === null ? '' : `${rate}%`}</th>{[1, 3, 5, 10, 20].map(year => <td key={year}>{fmt(latestPrice(apartment) && rate !== null ? latestPrice(apartment)!.price * (1 + rate / 100) ** year : null)}</td>)}</tr>)}
+        </tbody></table></div>
+        <p className="small-note">가격 기록일부터의 복리 가정입니다. 과거 상승률이 미래에도 이어진다는 보장은 없습니다.</p>
+      </details>
+    </section>}
     {mode === 'housing' && <>
       <section className="panel editor-panel"><h2>대출·비용 가정 (직접 입력)</h2><p className="small-note">규제는 자동 적용하지 않습니다. LTV·DSR·DTI와 스트레스 금리를 변경 가능한 사용자 가정으로 계산하며 금융기관 승인 한도가 아닙니다.</p><div className="projection-config">
         <MoneyField label="대출 심사 가정 연 세전 소득" value={settings.annualIncome} onChange={v => setSetting({ annualIncome: v })} />
@@ -71,10 +126,43 @@ export default function RealEstatePage({ user, mode, hidden, onChange }: { user:
         <TextField label="규제 가정 기준일" type="date" value={settings.ruleAsOf} onChange={v => setSetting({ ruleAsOf: v })} /><TextField label="규제 가정 출처" value={settings.ruleSource} onChange={v => setSetting({ ruleSource: v })} />
       </div><p className="small-note">DSR: 연 소득×가정 비율−기존 전체 원리금. DTI: 연 소득×가정 비율−기존 주담대 원리금−기타 대출 이자. 신규 원리금은 스트레스 금리·원리금균등으로 역산하고 실제 현금흐름 한도를 추가 적용합니다. 기존 부채 상환액은 미래에도 입력한 값으로 유지하는 가정입니다.</p></section>
       {projection.errors.map(e => <div className="notice" key={e}>{e}</div>)}
-      <section className="panel editor-panel"><h2>내 자산 vs 관심 아파트</h2><p className="small-note">기초 연금·보유 부동산을 자기자본에 포함하지 않습니다. 미래 자산 계산이 완료된 월에 대해서만 비교합니다.</p>{comparison.some(c => c.budget) ? <><div className="loan-highlights"><div><span>월말 구매 조건 첫 충족</span><strong>{firstPossible?.row.month ?? '계산 구간 내 미충족'}</strong></div><div><span>해당 시점 예상 필요 대출</span><strong>{fmt(firstPossible?.budget?.loanNeeded ?? null)}</strong></div><div><span>예상 신규 월 상환액</span><strong>{fmt(firstPossible?.budget?.monthlyPayment ?? null)}</strong></div></div><div className="projection-chart"><Suspense fallback={<div className="chart-loading">구매 예산 비교 중…</div>}><ScenarioChart series={[
-        { id: 'budget', name: '구매 가능 예산 (가정)', rows: comparison.filter(c => c.budget).map(c => ({ month: c.row.month, netWorth: c.budget!.budget })) },
-        ...(['lowGrowth', 'baseGrowth', 'highGrowth'] as const).map((key, i) => ({ id: key, name: `${['보수적', '중립적', '낙관적'][i]} 아파트 가격`, rows: comparison.flatMap(c => { const price = priceAt(apartment!, c.row.month, apartment![key]); return price === null ? [] : [{ month: c.row.month, netWorth: price }] }) })),
-      ]} /></Suspense></div></> : <p className="empty-copy">관심 아파트·상승률·대출·비용 가정과 미래 자산 입력을 갖추면 비교합니다.</p>}<p className="small-note">현금화 비용·취득 및 거래 비용·비상금·LTV·소득 한도·월 상환능력을 함께 확인합니다. 단순 가격 교차를 승인이나 확정 구매 시점으로 표시하지 않습니다. 아래 주거 전략은 직접 입력한 가격·세금·대출 조건으로 가상 매수/매도/보증금 거래를 계산합니다.</p></section>
+      <section className="panel editor-panel"><h2>내 자산 vs 관심 아파트</h2>
+        <p className="small-note">기초 연금·보유 부동산을 매수용 자산에 포함하지 않습니다. 미래 자산을 계산한 월만 비교합니다.</p>
+        <SelectField label="구매 가능 시점을 비교할 가격 시나리오" value={budgetScenario} onChange={setBudgetScenario}>
+          {scenarios.map(item => <option key={item.id} value={item.id}>{item.label}{item.rate === null ? ' (상승률 미입력)' : ` (${item.rate}%/년)`}</option>)}
+        </SelectField>
+        {comparison.some(c => c.budget) ? <>
+          <div className="loan-highlights">
+            <div><span>월말 구매 조건 첫 충족</span><strong>{firstPossible?.row.month ?? '계산 구간 내 미충족'}</strong></div>
+            {purchase && <>
+              <div><span>최소 필요 자기자본</span><strong>{fmt(purchase.requiredEquity)}</strong></div>
+              <div><span>예상 필요 대출</span><strong>{fmt(purchase.loanNeeded)}</strong></div>
+              <div><span>예상 신규 월 상환액</span><strong>{fmt(purchase.monthlyPayment)}</strong></div>
+            </>}
+          </div>
+          <div className="projection-chart"><Suspense fallback={<div className="chart-loading">구매 예산 비교 중…</div>}><ScenarioChart series={[
+            { id: 'asset', name: '예상 매수용 자산', rows: comparison.map(c => ({ month: c.row.month, netWorth: c.row.housingEquity })) },
+            { id: 'required', name: '필요 자기자본', rows: comparison.flatMap(c => c.budget?.requiredEquity != null ? [{ month: c.row.month, netWorth: c.budget.requiredEquity }] : []) },
+            { id: 'price', name: `${activeScenario.label} 예상 가격`, rows: comparison.flatMap(c => c.price === null ? [] : [{ month: c.row.month, netWorth: c.price }]) },
+          ]} /></Suspense></div>
+          {purchase && firstPossible && <details><summary>매수 후 순자산과 대출 조건 비교</summary>
+            <div className="loan-highlights">
+              <div><span>예상 취득 부대비용</span><strong>{fmt(purchase.transactionCosts)}</strong></div>
+              <div><span>매수 후 가용 잔여 자산</span><strong>{fmt(purchase.remainingEmergency)}</strong></div>
+              <div><span>월 소득 대비 신규 상환액</span><strong>{firstPossible.row.income > 0 ? `${(purchase.monthlyPayment / firstPossible.row.income * 100).toFixed(1)}%` : '비교 불가'}</strong></div>
+              <div><span>매수 전 → 직후 예상 순자산</span><strong>{fmt(firstPossible.row.netWorth)} → {fmt(firstPossible.row.netWorth - purchase.transactionCosts - purchase.liquidationCost)}</strong></div>
+            </div>
+            <div className="table-scroll"><table><thead><tr><th>기간 / 연 금리</th><th>원리금균등 · 월</th><th>원금균등 · 첫 달</th></tr></thead><tbody>
+              {[{ months: settings.months, rate: settings.annualRate! },
+                { months: settings.months, rate: settings.annualRate! + 1 },
+                { months: settings.months <= 480 ? settings.months + 120 : settings.months - 120, rate: settings.annualRate! }].map(({ months, rate }) =>
+                <tr key={`${months}:${rate}`}><td>{months}개월 / {rate}%</td><td>{fmt(annuityPayment(purchase.loanNeeded, rate, months))}</td><td>{fmt(purchase.loanNeeded / months + purchase.loanNeeded * rate / 1200)}</td></tr>)}
+            </tbody></table></div>
+            <p className="small-note">동일 대출 원금을 비교합니다. 원금균등은 이후 이자가 줄어듭니다. 순자산은 매수 직후 예상 주택가와 대출을 함께 반영합니다.</p>
+          </details>}
+        </> : <p className="empty-copy">관심 아파트·상승률·대출·비용 가정과 미래 자산 입력을 갖추면 비교합니다.</p>}
+        <p className="small-note">현금화 비용·취득 및 거래 비용·비상금·LTV·소득 한도·월 상환능력을 함께 확인합니다. 시점은 금융기관 승인이나 확정 구매일을 뜻하지 않습니다.</p>
+      </section>
       <Suspense fallback={<div className="chart-loading">주거 거래 편집기 불러오는 중…</div>}><HousingStrategiesPanel user={user} onChange={onChange} /></Suspense>
     </>}
     {error && <div className="notice" role="alert">{error}</div>}

@@ -1,6 +1,5 @@
-import { ENDPOINTS, officialResponseError, publicQuery } from '../scripts/property-common.mjs'
+import { cacheLifetime, configuredKey, officialRequest, officialResponseError, parseOfficialData, publicQuery, readOfficialBody } from '../scripts/property-common.mjs'
 
-const MAX_BYTES = 4_000_000
 const WINDOW_MS = 24 * 60 * 60 * 1000
 const json = (body, status = 200, headers = {}) => new Response(JSON.stringify(body), {
   status, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store',
@@ -33,13 +32,7 @@ export class PropertyQuota {
   }
 }
 
-function configuredKey(value) {
-  if (typeof value !== 'string') return ''
-  const key = value.trim()
-  // Require the decoded key; don't silently transform a credential twice.
-  return /^[A-Za-z0-9+/=]{16,512}$/.test(key) ? key : ''
-}
-export function createPublicPropertyWorker({ fetcher = fetch, cache } = {}) {
+export function createPublicPropertyWorker({ fetcher = (...args) => fetch(...args), cache } = {}) {
   return {
     async fetch(request, env) {
       const url = new URL(request.url)
@@ -58,13 +51,14 @@ export function createPublicPropertyWorker({ fetcher = fetch, cache } = {}) {
       let query
       try { query = publicQuery(url.href) } catch { return reply({ error: '지역코드·계약 월·페이지를 확인하세요.' }, 400) }
       const enabledKinds = (env.ENABLED_KINDS ?? 'trade').split(',')
-      if (!enabledKinds.includes(query.kind)) return reply({ error: '이 거래 종류는 아직 공개 조회가 활성화되지 않았습니다.' }, 403)
+      if (!enabledKinds.includes(query.kind)) return reply({ error: '이 거래 종류는 공개 조회 설정에서 비활성화되어 있습니다.', diagnosticCode: 'KIND_DISABLED' }, 403)
       const key = configuredKey(env.DATA_GO_KR_SERVICE_KEY)
-      if (!key || !env.PROPERTY_QUOTA) return reply({ error: '공식 자료 서버 설정이 아직 완료되지 않았습니다.' }, 503)
+      if (!key) return reply({ error: '서버의 Decoding 인증키 설정을 확인하세요.', diagnosticCode: 'KEY_CONFIG' }, 503)
+      if (!env.PROPERTY_QUOTA) return reply({ error: '공식 자료 서버의 호출 한도가 설정되지 않았습니다.', diagnosticCode: 'QUOTA_CONFIG' }, 503)
       let stage = 'CACHE_READ'
       try {
         const store = cache ?? globalThis.caches?.default
-        const cacheUrl = new URL('/__public_property_cache', url.origin)
+        const cacheUrl = new URL('/__public_property_cache_v2', url.origin)
         cacheUrl.search = new URLSearchParams(query).toString()
         const cacheRequest = new Request(cacheUrl.href)
         let cached
@@ -82,8 +76,7 @@ export function createPublicPropertyWorker({ fetcher = fetch, cache } = {}) {
         if (!quotaResponse.ok || decision.allowed !== true) return reply({
           error: quotaResponse.status === 429 ? '공개 조회 간격 또는 서버의 24시간 조회 한도에 도달했습니다. 잠시 후 다시 이용하세요.' : '조회 한도 보호 장치를 확인할 수 없어 요청을 중지했습니다.',
         }, quotaResponse.status === 429 ? 429 : 503, quotaResponse.status === 429 ? { 'Retry-After': String(Math.min(86400, Math.max(1, Number(decision.retryAfter) || 60))) } : {})
-        const target = new URL(ENDPOINTS[query.kind])
-        target.search = new URLSearchParams({ serviceKey: key, LAWD_CD: query.region, DEAL_YMD: query.month, pageNo: query.page, numOfRows: '100' }).toString()
+        const target = officialRequest(query, key)
         stage = 'UPSTREAM_FETCH'
         const response = await fetcher(target, { signal: AbortSignal.timeout(15000), redirect: 'manual' })
         if (response.status >= 300 && response.status < 400) {
@@ -99,30 +92,19 @@ export function createPublicPropertyWorker({ fetcher = fetch, cache } = {}) {
           }, 502)
         }
         stage = 'UPSTREAM_BODY'
-        if (!response.body) throw new Error('Missing response')
-        const reader = response.body.getReader()
-        const decoder = new TextDecoder()
-        let raw = ''; let size = 0
-        while (true) {
-          const part = await reader.read()
-          if (part.done) break
-          size += part.value.byteLength
-          if (size > MAX_BYTES) { await reader.cancel(); throw new Error('Large response') }
-          raw += decoder.decode(part.value, { stream: true })
-        }
-        raw += decoder.decode()
+        const raw = await readOfficialBody(response)
         stage = 'XML_VALIDATION'
         if (/<!DOCTYPE|<!ENTITY/i.test(raw)) throw new Error('Unsafe XML')
         const error = officialResponseError(raw)
-        if (error) return reply(error, 502)
+        if (error) return reply({ ...error, upstreamStatus: response.status }, 502)
         stage = 'UPSTREAM_STATUS'
         if (!response.ok) throw new Error('Upstream status')
-        const xml = raw.replaceAll(key, '[redacted]').replaceAll(encodeURIComponent(key), '[redacted]')
-        const value = { xml, ...query, page: Number(query.page), fetchedAt: new Date().toISOString(), source: ENDPOINTS[query.kind] }
+        stage = 'XML_VALIDATION'
+        const value = parseOfficialData(raw, query, key)
         const result = reply(value)
         if (store) {
           const cacheHeaders = new Headers(result.headers)
-          cacheHeaders.set('Cache-Control', 'public, max-age=600')
+          cacheHeaders.set('Cache-Control', `public, max-age=${cacheLifetime(query.month)}`)
           cacheHeaders.delete('Vary')
           cacheHeaders.delete('Access-Control-Allow-Origin')
           // Await the small public cache write; errors never become cached successes.

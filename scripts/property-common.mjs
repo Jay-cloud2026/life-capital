@@ -1,8 +1,118 @@
-// Shared public query rules. No server imports, credentials or financial records.
+import { SaxesParser } from 'saxes'
+
+// Both proxies make the same request and expose the same allowlisted public fields.
 export const ENDPOINTS = Object.freeze({
   trade: 'https://apis.data.go.kr/1613000/RTMSDataSvcAptTradeDev/getRTMSDataSvcAptTradeDev',
   rent: 'https://apis.data.go.kr/1613000/RTMSDataSvcAptRent/getRTMSDataSvcAptRent',
 })
+export function configuredKey(value) {
+  const key = typeof value === 'string' ? value.trim() : ''
+  if (!/^[A-Za-z0-9+/=]{16,512}$/.test(key)) return ''
+  return key
+}
+
+export function officialRequest(query, key) {
+  const target = new URL(ENDPOINTS[query.kind])
+  target.search = new URLSearchParams({
+    serviceKey: key, LAWD_CD: query.region, DEAL_YMD: query.month, pageNo: query.page, numOfRows: '100',
+  }).toString()
+  return target
+}
+
+export async function readOfficialBody(response) {
+  if (!response.body) throw new Error('Missing body')
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder('utf-8', { fatal: true })
+  let size = 0
+  let raw = ''
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      size += value.byteLength
+      if (size > 4_000_000) throw new Error('Large body')
+      raw += decoder.decode(value, { stream: true })
+    }
+    return raw + decoder.decode()
+  } catch (error) {
+    await reader.cancel().catch(() => {})
+    throw error
+  }
+}
+
+function integer(text) {
+  return /^\d+$/.test(text ?? '') && Number.isSafeInteger(Number(text)) ? Number(text) : null
+}
+
+function amount(text) {
+  const digits = text?.replaceAll(',', '')
+  const value = integer(digits)
+  return value !== null && value <= 10_000_000_000 ? value * 10_000 : null
+}
+
+export function parseOfficialData(raw, query, key) {
+  const rows = []
+  const path = []
+  let fields = null
+  let totalCount = null
+  let resultCode = ''
+  let text = ''
+  const parser = new SaxesParser()
+  const rowFields = new Set(['aptNm', 'umdNm', 'jibun', 'excluUseAr', 'floor', 'dealYear', 'dealMonth',
+    'dealDay', 'dealAmount', 'deposit', 'monthlyRent', 'cdealDay', 'cdealType'])
+  const redact = value => value.replaceAll(key, '[redacted]').replaceAll(encodeURIComponent(key), '[redacted]')
+  parser.on('doctype', () => { throw new Error('Unexpected DOCTYPE') })
+  parser.on('opentag', ({ name }) => {
+    if (path.length >= 6) throw new Error('Unexpected XML depth')
+    path.push(name)
+    text = ''
+    if (path.join('/') === 'response/body/items/item') fields = {}
+  })
+  parser.on('text', value => { text += value })
+  parser.on('cdata', value => { text += value })
+  parser.on('closetag', ({ name }) => {
+    const at = path.join('/')
+    const value = text.trim()
+    if (at === 'response/header/resultCode') resultCode = value
+    if (at === 'response/body/totalCount') totalCount = integer(value)
+    if (fields && path.length === 5 && rowFields.has(name)) fields[name] = value
+    if (fields && at === 'response/body/items/item') {
+      const f = fields
+      const month = `${f.dealYear}${(f.dealMonth ?? '').padStart(2, '0')}`
+      const date = `${month.slice(0, 4)}-${month.slice(4)}-${(f.dealDay ?? '').padStart(2, '0')}`
+      const parsedDate = new Date(`${date}T00:00:00Z`)
+      const area = Number(f.excluUseAr)
+      const price = amount(query.kind === 'trade' ? f.dealAmount : f.deposit)
+      const monthlyRent = query.kind === 'rent' ? amount(f.monthlyRent) : null
+      const validAmount = price !== null && (query.kind === 'trade' ? price > 0 : monthlyRent !== null && price + monthlyRent > 0)
+      if (!f.aptNm || month !== query.month || !Number.isFinite(+parsedDate) || parsedDate.toISOString().slice(0, 10) !== date
+        || area < 0.01 || area > 500 || !Number.isFinite(area) || !validAmount) {
+        throw new Error('Invalid official trade record')
+      }
+      rows.push({
+        name: redact(f.aptNm).slice(0, 120), neighborhood: redact(f.umdNm ?? '').slice(0, 60),
+        lot: redact(f.jibun ?? '').slice(0, 35), area, date, price, monthlyRent,
+        floor: /^-?\d{1,3}$/.test(f.floor ?? '') ? Number(f.floor) : null,
+        cancelled: Boolean(f.cdealDay && f.cdealDay !== '-') || f.cdealType === 'O',
+      })
+      fields = null
+    }
+    path.pop()
+    text = ''
+  })
+  parser.write(raw).close()
+  const expected = Math.max(0, Math.min(100, (totalCount ?? 0) - (Number(query.page) - 1) * 100))
+  if (!['00', '000'].includes(resultCode) || totalCount === null || rows.length !== expected) throw new Error('Invalid official response')
+  return { ...query, page: Number(query.page), totalCount, rows, fetchedAt: new Date().toISOString(), source: ENDPOINTS[query.kind] }
+}
+
+export function cacheLifetime(month) {
+  // Older months can still be corrected. Recheck historical pages daily.
+  const recent = new Date()
+  recent.setUTCDate(1)
+  recent.setUTCMonth(recent.getUTCMonth() - 2)
+  return month < recent.toISOString().slice(0, 7).replace('-', '') ? 86400 : 600
+}
 export function officialResponseError(raw) {
   const xml = raw.replace(/<!--[\s\S]*?-->/g, '')
   const field = name => xml.match(new RegExp(`<${name}>\\s*([0-9]{1,3})\\s*</${name}>`))?.[1] ?? ''

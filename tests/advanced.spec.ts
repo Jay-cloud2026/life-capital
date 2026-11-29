@@ -123,18 +123,52 @@ test('official property viewer sends only public query fields and leaves asset r
     const url = new URL(route.request().url())
     expect([...url.searchParams.keys()].sort()).toEqual(['kind', 'month', 'page', 'region'])
     await route.fulfill({ contentType: 'application/json', body: JSON.stringify({
-      fetchedAt: '2026-11-27T00:00:00Z',
-      xml: '<response><header><resultCode>000</resultCode></header><body><totalCount>1</totalCount><items><item><aptNm>테스트 전용 가상 단지</aptNm><excluUseAr>84</excluUseAr><dealYear>2026</dealYear><dealMonth>11</dealMonth><dealDay>1</dealDay><dealAmount>50,000</dealAmount><cdealType>O</cdealType></item></items></body></response>',
+      fetchedAt: new Date().toISOString(), kind: 'trade', region: '11680', month: '202611', page: 1, totalCount: 2,
+      rows: [
+        { name: '테스트 전용 가상 단지', neighborhood: '역삼동', lot: '1-2', area: 84, floor: 10, date: '2026-11-01', price: 500000000, monthlyRent: null, cancelled: false },
+        { name: '다른 단지', neighborhood: '역삼동', lot: '1-3', area: 59, floor: 5, date: '2026-11-01', price: 400000000, monthlyRent: null, cancelled: true },
+      ],
     }) })
   })
   await navigate(page, '부동산 시장', isMobile)
-  await page.getByRole('textbox', { name: '공식 조회 법정동 지역코드 5자리', exact: true }).fill('11680')
   await page.getByRole('textbox', { name: '공식 조회 계약 월', exact: true }).fill('2026-11')
   await page.getByRole('button', { name: '로컬 프록시로 공식 자료 조회', exact: true }).click()
-  await expect(page.getByRole('cell', { name: '테스트 전용 가상 단지', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: '테스트 전용 가상 단지', exact: true })).toBeVisible()
   await expect(page.getByRole('cell', { name: '취소 거래', exact: true })).toBeVisible()
   const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('life-capital:v4')!))
   expect(stored.user.simulation.housing.apartments).toHaveLength(0)
+  await page.getByRole('textbox', { name: '실거래 단지명 검색' }).fill('가상 단지')
+  await expect(page.getByRole('button', { name: '다른 단지', exact: true })).toHaveCount(0)
+  await page.getByRole('button', { name: '테스트 전용 가상 단지', exact: true }).click()
+  await page.getByRole('button', { name: '확인한 매매 가격을 관심 아파트에 저장' }).click()
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('life-capital:v4')!))
+  expect(saved.user.simulation.housing.apartments[0]).toMatchObject({ dataKind: 'official', prices: [{ price: 500000000 }] })
+  expect(saved.user.wealth).toEqual(stored.user.wealth)
+  await page.route('http://127.0.0.1:8787/api/property?**', route => route.fulfill({
+    status: 502, contentType: 'application/json', body: JSON.stringify({ error: '기관 응답 오류', upstreamCode: '04' }),
+  }))
+  await page.getByRole('button', { name: '새로고침' }).click()
+  await expect(page.getByRole('alert')).toContainText('기관 코드 04')
+  await expect(page.getByRole('button', { name: '테스트 전용 가상 단지', exact: true })).toBeVisible()
+
+  await page.route('http://127.0.0.1:8787/api/property?**', route => {
+    const query = new URL(route.request().url()).searchParams
+    expect(query.get('region')).toBe('41590')
+    const row = { lot: '1-2', area: 84, floor: 10, date: '2026-01-01', price: 500000000, monthlyRent: null, cancelled: false }
+    return route.fulfill({ contentType: 'application/json', body: JSON.stringify({
+      fetchedAt: new Date().toISOString(), kind: 'trade', region: '41590', month: '202601', page: 1, totalCount: 2,
+      rows: [{ ...row, name: '동탄 표본', neighborhood: '청계동' }, { ...row, name: '화성 다른 지역 표본', neighborhood: '봉담읍' }],
+    }) })
+  })
+  await page.getByRole('textbox', { name: '실거래 단지명 검색' }).clear()
+  await page.getByLabel('주요 지역 바로가기').selectOption('동탄')
+  await page.getByRole('textbox', { name: '공식 조회 계약 월', exact: true }).fill('2026-01')
+  await page.getByRole('button', { name: '연결 테스트' }).click()
+  await expect(page.getByRole('button', { name: '동탄 표본', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: '화성 다른 지역 표본', exact: true })).toHaveCount(0)
+  await page.reload()
+  await navigate(page, '부동산 시장', isMobile)
+  await expect(page.getByRole('button', { name: '동탄 표본', exact: true })).toBeVisible()
 })
 
 test('encrypted backup requires its password and explicit restore confirmation', async ({ page, isMobile }) => {

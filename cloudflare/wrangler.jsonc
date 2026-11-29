@@ -8,7 +8,7 @@
   "observability": { "enabled": false },
   "vars": {
     "ALLOWED_ORIGIN": "https://jay-cloud2026.github.io",
-    "ENABLED_KINDS": "trade",
+    "ENABLED_KINDS": "trade,rent",
     "UPSTREAM_LIMIT_24H": "1000"
   },
   "durable_objects": {

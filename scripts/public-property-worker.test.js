@@ -4,7 +4,7 @@ import { createPublicPropertyWorker, PropertyQuota } from '../cloudflare/propert
 const origin = 'https://jay-cloud2026.github.io'
 const key = 'synthetic-test-key'.replaceAll('-', '') + '+/=='
 const url = 'https://aftr-property-api.example.workers.dev/api/property?kind=trade&region=11110&month=202610&page=1'
-const success = '<response><header><resultCode>000</resultCode></header><body><totalCount>1</totalCount><items><item><aptNm>합성 테스트 단지</aptNm></item></items></body></response>'
+const success = '<response><header><resultCode>000</resultCode></header><body><totalCount>1</totalCount><items><item><aptNm>합성 테스트 단지</aptNm><umdNm>청운동</umdNm><jibun>1-2</jibun><dealYear>2026</dealYear><dealMonth>10</dealMonth><dealDay>7</dealDay><excluUseAr>84.12</excluUseAr><floor>10</floor><dealAmount>50,000</dealAmount></item></items></body></response>'
 const request = (target = url, options = {}) => new Request(target, { headers: { Origin: origin }, ...options })
 function quotaEnv(extra = {}) {
   return { ALLOWED_ORIGIN: origin, DATA_GO_KR_SERVICE_KEY: key, PROPERTY_QUOTA: {
@@ -42,7 +42,7 @@ describe('public HTTPS property Worker', () => {
       expect(target.searchParams.get('serviceKey')).toBe(key)
       expect(target.searchParams.get('numOfRows')).toBe('100')
       expect(options.redirect).toBe('manual')
-      return new Response(success.replace('</body>', `${key}${encodeURIComponent(key)}</body>`))
+      return new Response(success.replace('합성 테스트 단지', `${key}${encodeURIComponent(key)}`))
     })
     const response = await createPublicPropertyWorker({ fetcher }).fetch(request(), quotaEnv())
     expect(response.status).toBe(200)
@@ -77,7 +77,18 @@ describe('public HTTPS property Worker', () => {
       cache, fetcher: async () => new Response(success),
     }).fetch(request(), quotaEnv())
     expect(response.status).toBe(200)
-    expect((await response.json()).xml).toBe(success)
+    expect(await response.json()).toMatchObject({ totalCount: 1, kind: 'trade', rows: [{
+      name: '합성 테스트 단지', date: '2026-10-07', area: 84.12, floor: 10, price: 500000000, monthlyRent: null, cancelled: false,
+    }] })
+  })
+  it('normalizes paid rent without mixing it with the deposit and rejects malformed successful responses', async () => {
+    const rentUrl = url.replace('kind=trade', 'kind=rent')
+    const xml = success.replace('<dealAmount>50,000</dealAmount>', '<deposit>50,000</deposit><monthlyRent>75</monthlyRent>')
+    const worker = createPublicPropertyWorker({ fetcher: async () => new Response(xml) })
+    const rent = await worker.fetch(request(rentUrl), quotaEnv({ ENABLED_KINDS: 'trade,rent' }))
+    expect((await rent.json()).rows[0]).toMatchObject({ price: 500000000, monthlyRent: 750000 })
+    const malformed = createPublicPropertyWorker({ fetcher: async () => new Response(success.replace('</items>', '')) })
+    expect((await malformed.fetch(request(), quotaEnv())).status).toBe(502)
   })
   it('reports only fixed diagnostic codes for upstream exceptions', async () => {
     for (const [message, code] of [['redirect ' + key, 'UPSTREAM_REDIRECT'], ['TLS ' + key, 'UPSTREAM_TLS'],

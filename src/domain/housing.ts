@@ -6,7 +6,7 @@ export interface Apartment {
   address: string
   area: number
   updatedAt: string
-  dataKind: 'user' | 'csv'
+  dataKind: 'user' | 'csv' | 'official'
   prices: PricePoint[]
   lowGrowth: number | null
   baseGrowth: number | null

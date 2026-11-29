@@ -34,10 +34,14 @@ export function housingBudget(s: HousingSettings, equity: number, monthlyIncome:
   const loanNeeded = Math.max(0, price * (1 + costs) + s.fixedCosts! + s.reserve! - liquidatedEquity)
   const loanLimit = Math.min(price * ltv, limit)
   const monthlyPayment = annuityPayment(loanNeeded, s.annualRate!, s.months)
+  const necessaryCash = Math.max(0, price * (1 + costs) + s.fixedCosts! + s.reserve! - loanLimit)
+  const cashRetention = 1 - s.liquidationCostPercent! / 100
   return {
     budget, loanNeeded, loanLimit, monthlyPayment,
     feasible: price > 0 && price <= budget + 0.01 && loanNeeded <= loanLimit + 0.01,
     transactionCosts: price * costs + s.fixedCosts!,
+    requiredEquity: necessaryCash === 0 ? 0 : cashRetention > 0 ? necessaryCash / cashRetention : null,
+    liquidationCost: equity - liquidatedEquity,
     remainingEmergency: liquidatedEquity + loanNeeded - price * (1 + costs) - s.fixedCosts!,
     monthlySurplus: monthlyIncome - monthlyExpenses - s.annualExistingService! / 12 - monthlyPayment,
   }

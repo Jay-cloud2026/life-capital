@@ -38,7 +38,7 @@ export function parseHousing(raw: unknown): HousingData {
       return { id: pointId, date, price, source, cancelled: p.cancelled }
     })
     const updatedAt = str(a.updatedAt, 40)
-    if (!Number.isFinite(Date.parse(updatedAt)) || (a.dataKind !== 'user' && a.dataKind !== 'csv')) throw new Error('부동산 출처 및 갱신 일시를 확인하세요.')
+    if (!Number.isFinite(Date.parse(updatedAt)) || (a.dataKind !== 'user' && a.dataKind !== 'csv' && a.dataKind !== 'official')) throw new Error('부동산 출처 및 갱신 일시를 확인하세요.')
     const growth = [a.lowGrowth, a.baseGrowth, a.highGrowth].map(v => nullable(v, -99, 100))
     if (growth.every(v => v !== null) && !(growth[0]! <= growth[1]! && growth[1]! <= growth[2]!)) throw new Error('가격 상승률은 보수 ≤ 중립 ≤ 낙관 순서여야 합니다.')
     const name = str(a.name)
