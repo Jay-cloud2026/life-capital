@@ -21,6 +21,7 @@ AFTR.(애프터)의 마지막 마침표는 워드마크의 일부입니다.
 ## 실행
 
 GitHub Pages 배포·개인정보·로컬/온라인 데이터 분리는 [배포 안내](docs/DEPLOYMENT.md)를 확인하세요.
+공개 실거래 서버는 [Cloudflare Workers 연결 안내](docs/PUBLIC-PROPERTY-API.md)에 준비 상태와 남은 인증 절차를 구분했습니다.
 
 현재 Mac에는 프로젝트 전용 Node.js와 npm을 별도 준비했습니다. 시스템 셸 설정은 변경하지 않았습니다.
 

@@ -24,6 +24,9 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+        env:
+          # Public endpoint only; the data.go.kr secret must never be a VITE variable.
+          VITE_PROPERTY_API_URL: ${{ vars.PROPERTY_API_URL }}
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist

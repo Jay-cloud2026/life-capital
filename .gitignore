@@ -11,3 +11,6 @@ backups/
 .DS_Store
 *.tsbuildinfo
 .browser-profiles/
+.wrangler/
+.dev.vars
+.dev.vars.*
