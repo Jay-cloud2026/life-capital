@@ -59,7 +59,7 @@ try {
     args: [],
   })
   assert.equal(result.timeout, undefined, '실제 Safari 앱 렌더링 시간 초과')
-  assert.match(result.title, /LIFE CAPITAL/i)
+  assert.match(result.title, /AFTR\./)
   assert.ok(result.navigationCount > 0, '탐색 메뉴 없음')
   assert.equal(result.withinViewport, true, '가로 레이아웃 넘침')
   assert.equal(result.hasErrorScreen, false, '앱 오류 화면')

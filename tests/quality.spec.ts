@@ -21,10 +21,10 @@ test('cross-tab edits stop stale autosaves rather than silently overwriting the 
   const state = createEmptyState(); state.user.onboardingDismissed = true
   await page.addInitScript(value => { if (!localStorage.getItem('life-capital:v4')) localStorage.setItem('life-capital:v4', JSON.stringify(value)) }, state)
   await page.goto('/')
-  await expect(page.locator('.page-heading h1')).toHaveText('나의 경제적 가능성')
+  await expect(page.locator('.page-heading h1')).toHaveAccessibleName('See what comes next.')
   const other = await context.newPage()
   await other.goto('/')
-  await expect(other.locator('.page-heading h1')).toHaveText('나의 경제적 가능성')
+  await expect(other.locator('.page-heading h1')).toHaveAccessibleName('See what comes next.')
   await page.evaluate(() => {
     const state = JSON.parse(localStorage.getItem('life-capital:v4')!)
     state.user.profile.monthlyTakeHome = 3210000

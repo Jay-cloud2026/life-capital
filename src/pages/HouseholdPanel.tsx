@@ -14,7 +14,7 @@ export default function HouseholdPanel({ user }: { user: UserData }) {
   const importSequence = useRef(0)
   const projection = useMemo(() => partner ? projectHousehold(user, partner) : null, [user, partner])
   return <section className="panel editor-panel"><h2>배우자 합산 · 별도 지갑 가구 비교</h2>
-    <p className="notice">동의받은 배우자의 LIFE CAPITAL 일반 JSON 백업을 이 화면에서만 불러옵니다. 현재 사용자·실제 자산·저장된 백업을 덮어쓰지 않고 서버로 전송하지 않습니다. 화면을 떠나면 배우자 정보가 제거됩니다. 암호화 백업은 여기서 지원하지 않습니다.</p>
+    <p className="notice">동의받은 배우자의 AFTR. 일반 JSON 백업을 이 화면에서만 불러옵니다. 이전 서비스의 백업도 호환됩니다. 현재 사용자·실제 자산·저장된 백업을 덮어쓰지 않고 서버로 전송하지 않습니다. 화면을 떠나면 배우자 정보가 제거됩니다. 암호화 백업은 여기서 지원하지 않습니다.</p>
     <CheckField label="배우자의 동의를 받았고 공동 자산·공동 생활비를 두 사람에게 중복 기록하지 않았습니다" checked={consent} onChange={v => { setConsent(v); if (!v) { importSequence.current++; setPartner(null) } }} />
     <input hidden ref={file} type="file" accept=".json,application/json" aria-label="배우자 비교용 JSON 백업" onChange={async e => {
       const selected = e.target.files?.[0]; e.target.value = ''

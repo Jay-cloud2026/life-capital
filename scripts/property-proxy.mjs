@@ -97,5 +97,5 @@ export function createPropertyProxy({ serviceKey = process.env.DATA_GO_KR_SERVIC
   })
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  createPropertyProxy().listen(8787, '127.0.0.1', () => console.log('LIFE CAPITAL property proxy: http://127.0.0.1:8787 (loopback only)'))
+  createPropertyProxy().listen(8787, '127.0.0.1', () => console.log('AFTR. property proxy: http://127.0.0.1:8787 (loopback only)'))
 }

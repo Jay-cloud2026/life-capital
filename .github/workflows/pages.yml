@@ -1,4 +1,4 @@
-name: Deploy LIFE CAPITAL to GitHub Pages
+name: Deploy AFTR. to GitHub Pages
 
 on:
   push:

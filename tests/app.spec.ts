@@ -13,7 +13,7 @@ async function navigate(page: Page, title: string, mobile: boolean) {
 
 test('empty onboarding, real/demo separation and persistence', async ({ page, isMobile }) => {
   await start(page)
-  await expect(page.getByRole('heading', { name: '나의 경제적 가능성' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'See what comes next.', exact: true })).toBeVisible()
   await expect(page.locator('.wealth-number')).toHaveText('미입력')
   await page.getByRole('button', { name: '내 정보 설정', exact: true }).click()
   await page.getByRole('textbox', { name: '월평균 실수령액', exact: true }).fill('4000000')

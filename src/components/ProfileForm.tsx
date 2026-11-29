@@ -37,6 +37,7 @@ export function ProfileForm({ profile, onboarding, onSave, onSkip }: {
   function submit(e: FormEvent) { e.preventDefault(); onSave(draft) }
   return <form onSubmit={submit}>
     <div className="form-body">
+      {onboarding && <div className="onboarding-brand"><strong className="wordmark">AFTR.</strong><p>오늘의 선택, 내일의 자산.</p></div>}
       <p className="muted form-intro">{onboarding ? '아는 것부터 시작하세요. 모든 항목은 선택이며, 나중에 바꿀 수 있습니다.' : '입력한 정보로 홈 지표를 계산합니다. 비워 둔 값은 0원으로 간주하지 않습니다.'}</p>
       <div className="form-section-title"><span>01</span><h3>나의 월 현금흐름</h3></div>
       <div className="form-grid">

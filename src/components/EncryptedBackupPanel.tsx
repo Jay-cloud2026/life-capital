@@ -16,7 +16,7 @@ export default function EncryptedBackupPanel({ plaintext, onRestore }: { plainte
       const data = await encryptBackup(plaintext, password)
       if (!mounted.current) return
       const url = URL.createObjectURL(new Blob([data], { type: 'application/json' }))
-      const link = document.createElement('a'); link.href = url; link.download = 'life-capital.encrypted.json'; link.click(); URL.revokeObjectURL(url)
+      const link = document.createElement('a'); link.href = url; link.download = 'aftr.encrypted.json'; link.click(); URL.revokeObjectURL(url)
       setMessage('실제 데이터의 암호화 백업을 내려받았습니다. 암호를 분실하면 복구할 수 없습니다.')
     } catch (e) { if (mounted.current) setMessage(e instanceof Error ? e.message : '암호화 실패') }
     finally { if (mounted.current) { setBusy(false); setPassword(''); setRepeat('') } }

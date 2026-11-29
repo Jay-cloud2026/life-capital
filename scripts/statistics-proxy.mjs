@@ -76,5 +76,5 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   let profiles
   try { profiles = JSON.parse(process.env.KOSIS_PROFILES_JSON ?? '[]'); validateProfiles(profiles) }
   catch { console.error('KOSIS_PROFILES_JSON 설정이 올바르지 않습니다. 키·설정 내용은 출력하지 않습니다.'); process.exit(1) }
-  createStatisticsProxy({ profiles }).listen(8788, '127.0.0.1', () => console.log('LIFE CAPITAL statistics proxy: http://127.0.0.1:8788 (loopback only)'))
+  createStatisticsProxy({ profiles }).listen(8788, '127.0.0.1', () => console.log('AFTR. statistics proxy: http://127.0.0.1:8788 (loopback only)'))
 }

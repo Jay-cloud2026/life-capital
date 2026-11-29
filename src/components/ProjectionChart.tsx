@@ -11,9 +11,9 @@ export default function ProjectionChart({ points, loan = false }: {
       <YAxis tickFormatter={v => money(v).replace(' 원', '')} width={78} axisLine={false} tickLine={false} tick={{ fill: 'var(--muted)', fontSize: 10 }} domain={['auto', 'auto']} />
       <Tooltip content={({ active, payload, label }) => active && payload?.length ? <div className="chart-tooltip"><span>{label} 예상</span>{payload.map(p => <strong key={String(p.dataKey)} style={{ color: p.color }}>{p.name}: {exactMoney(Number(p.value))}</strong>)}</div> : null} />
       <Legend wrapperStyle={{ fontSize: 10, paddingTop: 15 }} />
-      {!loan && <Line dataKey="netWorth" name="명목 순자산" stroke="#3d6cf5" strokeWidth={2.3} dot={false} isAnimationActive={false} />}
-      {!loan && <Line dataKey="realNetWorth" name="실질 순자산" stroke="#8aa6ed" strokeWidth={1.8} strokeDasharray="5 4" dot={false} isAnimationActive={false} />}
-      <Line dataKey="debt" name="대출 잔액" stroke="#c09567" strokeWidth={1.8} dot={false} isAnimationActive={false} />
+      {!loan && <Line dataKey="netWorth" name="명목 순자산" stroke="var(--chart-primary)" strokeWidth={2.3} dot={false} isAnimationActive={false} />}
+      {!loan && <Line dataKey="realNetWorth" name="실질 순자산" stroke="var(--chart-secondary)" strokeWidth={1.8} strokeDasharray="5 4" dot={false} isAnimationActive={false} />}
+      <Line dataKey="debt" name="대출 잔액" stroke="var(--chart-debt)" strokeWidth={1.8} dot={false} isAnimationActive={false} />
     </LineChart>
   </ResponsiveContainer>
 }

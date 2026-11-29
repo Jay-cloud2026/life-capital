@@ -29,7 +29,7 @@ export default function ProjectionPage({ user, hidden, onChange }: {
     const rows = result.rows.map(row => [row.month, row.income, row.expenses, row.interest, row.principalPaid, row.contributions, row.unfundedContributions, row.cash, row.assets, row.debt, row.netWorth, row.realNetWorth].map(value => typeof value === 'number' ? Math.round(value) : value).join(','))
     const url = URL.createObjectURL(new Blob(['\uFEFF', header.join(','), '\n', rows.join('\n')], { type: 'text/csv;charset=utf-8' }))
     const a = document.createElement('a')
-    a.href = url; a.download = `life-capital-projection-${config.startMonth}.csv`; a.click(); URL.revokeObjectURL(url)
+    a.href = url; a.download = `aftr-projection-${config.startMonth}.csv`; a.click(); URL.revokeObjectURL(url)
   }
   if (hidden) return <PrivacyCover />
   return <div className="finance-workspace">

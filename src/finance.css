@@ -25,7 +25,7 @@
 .input-summary { display: flex; justify-content: space-between; align-items: center; gap: 12px; background: var(--surface-muted); padding: 15px; border-radius: 7px; font-size: 11px; color: var(--secondary); }
 .input-summary strong { color: var(--text); font-weight: 600; white-space: nowrap; }
 .check-field { display: flex; align-items: flex-start; gap: 9px; font-size: 11px; line-height: 1.8; margin-top: 20px; cursor: pointer; color: var(--secondary); }
-.check-field input { accent-color: #315fe8; width: 15px; height: 15px; flex-shrink: 0; margin: 3px 0 0; }
+.check-field input { accent-color: var(--blue); width: 15px; height: 15px; flex-shrink: 0; margin: 3px 0 0; }
 .inline-heading { display: flex; justify-content: space-between; gap: 15px; align-items: center; margin-bottom: 22px; }
 .inline-heading .small-note { margin-top: 7px; }
 .span-columns { grid-column: 1 / -1; }
@@ -57,8 +57,8 @@
 .editor-panel .notice { margin-top: 15px; margin-bottom: 15px; }
 .monthly-flow-chart { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 12px; margin: 35px 5px 10px; }
 .monthly-flow-bars { height: 170px; display: flex; align-items: end; gap: 4px; border-bottom: 1px solid var(--line); }
-.monthly-flow-bars span { background: #3d6cf5; flex: 1; max-height: 100%; border-radius: 3px 3px 0 0; }
-.monthly-flow-bars .expense-column { background: #b7c4dc; }
+.monthly-flow-bars span { background: var(--chart-primary); flex: 1; max-height: 100%; border-radius: 0; }
+.monthly-flow-bars .expense-column { background: var(--chart-quaternary); }
 .monthly-flow-column small { display: block; text-align: center; color: var(--muted); font-size: 10px; margin-top: 9px; }
 .editor-panel > .chart-legend { margin: 20px 0; gap: 8px; }
 .no-margin { margin: 0; }
