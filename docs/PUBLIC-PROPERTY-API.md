@@ -13,7 +13,7 @@ GitHub Pages는 이 서버의 응답 상태와 기관 오류를 표시하며, �
 
 ## 구조
 
-`GitHub Pages → 전용 HTTPS Worker → 국토교통부 공식 API`
+`Cloudflare Pages 또는 GitHub Pages → 전용 HTTPS Worker → 국토교통부 공식 API`
 
 - `cloudflare/property-worker.mjs`: 공개 프록시 및 공유 조회 한도.
 - `cloudflare/wrangler.jsonc`: 비밀 없는 배포 설정, SQLite Durable Object 바인딩.
@@ -43,7 +43,7 @@ GitHub Pages는 이 서버의 응답 상태와 기관 오류를 표시하며, �
    ```
    키를 채팅·캡처·명령행 인자·GitHub에 올리지 않습니다.
 5. 실제 발급된 HTTPS 주소에서 승인된 매매·전월세 자료를 최소 횟수로 조회합니다.
-   CORS Origin은 `https://jay-cloud2026.github.io`만 허용합니다.
+   CORS Origin은 운영 주소 `https://aftr-life-capital.pages.dev`와 이전용 `https://jay-cloud2026.github.io`만 허용합니다.
    성공 XML, 키 제거, 오류코드, 한도를 확인합니다.
 6. GitHub 저장소의 **Actions variable** `PROPERTY_API_URL`에
    `https://<실제 Worker 주소>/api/property`를 설정하고 Pages를 다시 배포합니다.

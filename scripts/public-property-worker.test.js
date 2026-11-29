@@ -2,12 +2,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createPublicPropertyWorker, PropertyQuota } from '../cloudflare/property-worker.mjs'
 
 const origin = 'https://jay-cloud2026.github.io'
+const cloudflareOrigin = 'https://aftr-life-capital.pages.dev'
 const key = 'synthetic-test-key'.replaceAll('-', '') + '+/=='
 const url = 'https://aftr-property-api.example.workers.dev/api/property?kind=trade&region=11110&month=202610&page=1'
 const success = '<response><header><resultCode>000</resultCode></header><body><totalCount>1</totalCount><items><item><aptNm>합성 테스트 단지</aptNm><umdNm>청운동</umdNm><jibun>1-2</jibun><dealYear>2026</dealYear><dealMonth>10</dealMonth><dealDay>7</dealDay><excluUseAr>84.12</excluUseAr><floor>10</floor><dealAmount>50,000</dealAmount></item></items></body></response>'
 const request = (target = url, options = {}) => new Request(target, { headers: { Origin: origin }, ...options })
 function quotaEnv(extra = {}) {
-  return { ALLOWED_ORIGIN: origin, DATA_GO_KR_SERVICE_KEY: key, PROPERTY_QUOTA: {
+  return { ALLOWED_ORIGINS: `${origin},${cloudflareOrigin}`, DATA_GO_KR_SERVICE_KEY: key, PROPERTY_QUOTA: {
     idFromName: name => name,
     get: () => ({ fetch: async () => Response.json({ allowed: true }) }),
   }, ...extra }
@@ -106,8 +107,13 @@ describe('public HTTPS property Worker', () => {
     const fetcher = vi.fn(async () => new Response(success))
     const worker = createPublicPropertyWorker({ fetcher, cache })
     const env = quotaEnv()
-    expect((await worker.fetch(request(), env)).status).toBe(200)
-    expect((await worker.fetch(request(), env)).status).toBe(200)
+    const oldSite = await worker.fetch(request(), env)
+    const newSite = await worker.fetch(request(url, { headers: { Origin: cloudflareOrigin } }), env)
+    expect(oldSite.status).toBe(200)
+    expect(oldSite.headers.get('Access-Control-Allow-Origin')).toBe(origin)
+    expect(newSite.status).toBe(200)
+    expect(newSite.headers.get('Access-Control-Allow-Origin')).toBe(cloudflareOrigin)
+    expect(newSite.headers.get('Vary')).toBe('Origin')
     expect(fetcher).toHaveBeenCalledTimes(1)
     expect(cache.size()).toBe(1)
   })
