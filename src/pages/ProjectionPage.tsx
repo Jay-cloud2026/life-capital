@@ -6,6 +6,7 @@ import { annualProjection, projectCurrent } from '../engines/projection'
 import { money } from '../lib/format'
 import { DecimalField, FinanceMetric, MoneyField, PrivacyCover, SelectField, TextField } from '../components/FinanceFields'
 import { validMonth } from '../storage/financeValidation'
+import { AdvancedSettings, SettingsEditor } from '../components/SettingsEditor'
 
 const ProjectionChart = lazy(() => import('../components/ProjectionChart'))
 export default function ProjectionPage({ user, hidden, onChange }: {
@@ -21,6 +22,7 @@ export default function ProjectionPage({ user, hidden, onChange }: {
   const reached = target === null ? null : result.rows.find(row => row.netWorth >= target)
   const alreadyReached = target !== null && result.opening !== null && result.opening.netWorth >= target
   const fmt = (v: number | null) => money(v, hidden)
+  const missingAssumptions = [config.salaryGrowthPercent, config.expenseGrowthPercent, config.inflationPercent, config.cashReserve].some(value => value === null)
   function setConfig(patch: Partial<ProjectionSettings>) {
     if (onChange({ ...user.wealth, projection: { ...config, ...patch } })) setOffset(0)
   }
@@ -33,15 +35,31 @@ export default function ProjectionPage({ user, hidden, onChange }: {
   }
   if (hidden) return <PrivacyCover />
   return <div className="finance-workspace">
-    <section className="panel editor-panel"><div className="inline-heading"><div><h2>미래의 계산 기준</h2><p className="small-note">현재 입력 잔액을 시작 월 초 잔액으로 간주합니다. 결과는 시나리오이며 확정 미래가 아닙니다.</p></div><span className="tag">월 단위 중앙 엔진</span></div><div className="projection-config">
+    <SettingsEditor title="미래의 계산 기준" startOpen={missingAssumptions} summary={<>
+      <p>{config.startMonth} 시작 · {config.months}개월 · {config.cashFlowMode === 'profile' ? '기본 정보의 월평균 수입·생활비' : '등록한 급여·지출 항목'} 사용</p>
+      <p>연 급여 상승률 {config.salaryGrowthPercent === null ? '미입력' : `${config.salaryGrowthPercent}%`} · {last ? `${last.month} 예상 순자산 ${fmt(last.netWorth)}` : '필수 가정을 입력하면 예상 순자산을 표시합니다.'}</p>
+    </>}>
+    <div className="projection-config">
       <TextField label="시뮬레이션 시작 월" type="month" value={config.startMonth} onChange={v => { if (validMonth(v)) setConfig({ startMonth: v }) }} />
       <DecimalField label="시뮬레이션 기간" unit="개월" min={1} max={1200} value={config.months} onChange={v => { if (v !== null && Number.isInteger(v)) setConfig({ months: v }) }} />
       <SelectField label="미래 현금흐름 기준" value={config.cashFlowMode} onChange={v => setConfig({ cashFlowMode: v as ProjectionSettings['cashFlowMode'] })}><option value="profile">기본 정보의 월평균 수입·생활비</option><option value="finance">급여·근무·성과급·부업·지출 설정</option></SelectField>
-      <DecimalField label="연 물가상승률" min={-50} value={config.inflationPercent} onChange={v => setConfig({ inflationPercent: v })} />
       <DecimalField label="연 기본 급여 상승률" min={-100} value={config.salaryGrowthPercent} onChange={v => setConfig({ salaryGrowthPercent: v })} />
+    </div>
+    <div className="settings-presets" aria-label="연 급여 상승률 예시">
+      {([['동결', 0], ['완만', 2], ['성장', 4]] as const).map(([label, value]) => <button type="button" key={value} className="button secondary"
+        aria-pressed={config.salaryGrowthPercent === value} onClick={() => setConfig({ salaryGrowthPercent: value })}>{label} {value}%</button>)}
+    </div>
+    <p className="small-note">상승률은 예시이며 직접 바꿀 수 있습니다. 실제 급여 인상을 보장하지 않습니다.</p>
+    {missingAssumptions && <div className="button-row"><button type="button" className="button secondary" onClick={() => setConfig({
+      salaryGrowthPercent: config.salaryGrowthPercent ?? 0, expenseGrowthPercent: config.expenseGrowthPercent ?? 0,
+      inflationPercent: config.inflationPercent ?? 0, cashReserve: config.cashReserve ?? 0,
+    })}>미입력 가정에 0 적용</button><p className="small-note">미입력 상승률·물가는 변화 없음(0%), 유지 현금은 0원으로 설정합니다. 기존 값은 유지합니다.</p></div>}
+    <AdvancedSettings label="물가·생활비·유지 현금"><div className="projection-config">
+      <DecimalField label="연 물가상승률" min={-50} value={config.inflationPercent} onChange={v => setConfig({ inflationPercent: v })} />
       <DecimalField label="연 기본 생활비 상승률" min={-100} value={config.expenseGrowthPercent} onChange={v => setConfig({ expenseGrowthPercent: v })} />
       <MoneyField label="추가상환·투자 전 유지할 현금" value={config.cashReserve} onChange={v => setConfig({ cashReserve: v })} />
-    </div><p className="small-note">최대 1,200개월(100년). 변화가 없다는 가정은 0을 입력합니다. 상세 지출은 항목별 물가상승률을 사용하므로 기본 생활비 상승률을 다시 더하지 않습니다.</p></section>
+    </div><p className="small-note">상세 지출은 항목별 물가상승률을 사용하므로 기본 생활비 상승률을 다시 더하지 않습니다.</p></AdvancedSettings>
+    </SettingsEditor>
     {result.errors.map(error => <div className="notice" key={error} role="alert">{error}</div>)}
     {result.failure && <div className="notice failure-notice" role="alert"><strong>{result.failure.month} {result.failure.reason === 'cash' ? '현금 부족으로 계산을 중단했습니다.' : '수치 계산 한도를 초과했습니다.'}</strong>{result.failure.reason === 'cash' && <p>해당 월 필수 생활비·약정 상환을 충족하려면 {fmt(result.failure.shortfall)}이 추가로 필요합니다. 투자자산을 임의로 팔거나 대출을 자동 생성하지 않았습니다.</p>}<p>부족한 월과 그 이후의 자산은 계산 완료 값으로 표시하지 않습니다.</p></div>}
     {result.opening && <>

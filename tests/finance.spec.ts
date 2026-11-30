@@ -2,11 +2,15 @@ import { expect, test, type Page } from '@playwright/test'
 import { createEmptyState } from '../src/domain/defaults'
 import { thisMonth } from '../src/components/FinanceFields'
 
-async function seed(page: Page) {
+async function seed(page: Page, bonusBases = false) {
   const state = createEmptyState()
   state.user.onboardingDismissed = true
   state.user.profile.monthlyTakeHome = 4000000
   state.user.profile.monthlyExpenses = 2000000
+  if (bonusBases) {
+    state.user.profile.annualSalary = 60000000
+    state.user.finance.salary.baseSalary = 3000000
+  }
   await page.addInitScript(value => {
     if (!localStorage.getItem('life-capital:v4')) localStorage.setItem('life-capital:v4', JSON.stringify(value))
   }, state)
@@ -20,14 +24,17 @@ async function navigate(page: Page, title: string, mobile: boolean) {
 test('custom gross salary, overtime, home opt-in and persistent work calendar', async ({ page, isMobile }) => {
   await seed(page)
   await navigate(page, '급여 및 근무', isMobile)
+  await page.getByRole('button', { name: '설정 수정', exact: true }).click()
   await page.getByLabel('급여 계산 모드', { exact: true }).selectOption('gross')
   await page.getByRole('textbox', { name: '월 세전 급여', exact: true }).fill('4000000')
   await page.getByRole('textbox', { name: '월 기본 급여 공제 총액', exact: true }).fill('500000')
+  await page.getByText('상세 설정 · 공제 항목·통상시급·수당', { exact: true }).click()
   await page.getByRole('textbox', { name: '통상시급 직접 입력', exact: true }).fill('20000')
   await page.getByRole('spinbutton', { name: '추가 근무 예상 공제율', exact: true }).fill('20')
   await page.getByRole('spinbutton', { name: '월 추가 근무 한도', exact: true }).fill('8')
   await page.getByRole('checkbox', { name: '급여·부업·지출 계산값을 홈 대시보드에 적용' }).check()
   await page.getByRole('button', { name: '추가 근무', exact: true }).click()
+  await page.getByText('상세 설정 · 근무 유형별 가산 규칙', { exact: true }).click()
   await page.locator('summary').filter({ hasText: '평일 연장' }).click()
   await page.getByRole('spinbutton', { name: '평일 연장 회사 가산율', exact: true }).fill('50')
   await page.getByRole('button', { name: '근무 추가', exact: true }).click()
@@ -49,12 +56,23 @@ test('custom gross salary, overtime, home opt-in and persistent work calendar', 
 })
 
 test('bonus scenarios are editable and a zero payout is not invented income', async ({ page, isMobile }) => {
-  await seed(page)
+  await seed(page, true)
   await navigate(page, '급여 및 근무', isMobile)
+  await page.getByRole('button', { name: '설정 수정', exact: true }).click()
   await page.getByRole('checkbox', { name: '직접 입력액에 추가근무 수당·성과급이 이미 포함됨 (중복 합산 방지)' }).uncheck()
   await page.getByRole('button', { name: '성과급', exact: true }).click()
   await page.getByRole('button', { name: '성과급 추가', exact: true }).click()
   await page.getByRole('textbox', { name: '성과급 이름', exact: true }).fill('사용자 OPI')
+  const basis = page.getByLabel('성과급 지급 기준', { exact: true })
+  await basis.selectOption('annualPercent')
+  await page.getByRole('spinbutton', { name: '중립적 지급률', exact: true }).fill('10')
+  await expect(page.getByRole('dialog').locator('.input-summary')).toContainText('세전 600만 원')
+  await basis.selectOption('basePercent')
+  await page.getByRole('spinbutton', { name: '중립적 지급률', exact: true }).fill('50')
+  await expect(page.getByRole('dialog').locator('.input-summary')).toContainText('세전 150만 원')
+  await basis.selectOption('fixed')
+  await expect(page.getByRole('textbox', { name: '보수적 지급액', exact: true })).toBeHidden()
+  await page.getByText('상세 설정 · 지급 범위·확정 여부', { exact: true }).click()
   await page.getByRole('textbox', { name: '보수적 지급액', exact: true }).fill('0')
   await page.getByRole('textbox', { name: '중립적 지급액', exact: true }).fill('1000000')
   await page.getByRole('textbox', { name: '낙관적 지급액', exact: true }).fill('2000000')
@@ -75,6 +93,7 @@ test('side-income net, expense mode and actual records never double count', asyn
   await page.getByRole('button', { name: '수입원 추가', exact: true }).click()
   await page.getByRole('textbox', { name: '항목 이름', exact: true }).fill('콘텐츠 부업')
   await page.getByRole('textbox', { name: '월 매출 또는 지급액', exact: true }).fill('500000')
+  await page.getByText('상세 설정 · 기간·성장률·비용', { exact: true }).click()
   await page.getByRole('textbox', { name: '운영 비용', exact: true }).fill('100000')
   await page.getByRole('textbox', { name: '직접 입력 세금', exact: true }).fill('50000')
   await page.getByRole('spinbutton', { name: '월 투자 시간', exact: true }).fill('10')
@@ -118,9 +137,11 @@ test('legacy v1 is migrated without overwriting the legacy original', async ({ p
 test('detailed payslip rules and per-item deductions are calculated rather than mocked', async ({ page, isMobile }) => {
   await seed(page)
   await navigate(page, '급여 및 근무', isMobile)
+  await page.getByRole('button', { name: '설정 수정', exact: true }).click()
   await page.getByLabel('급여 계산 모드', { exact: true }).selectOption('detailed')
   await page.getByRole('textbox', { name: '월 기본급', exact: true }).fill('3000000')
   await page.getByLabel('월 기본 급여 공제 방식', { exact: true }).selectOption('items')
+  await page.getByText('상세 설정 · 공제 항목·통상시급·수당', { exact: true }).click()
   await page.getByRole('button', { name: '기본 공제 항목 추가', exact: true }).click()
   for (const label of ['근로소득세', '지방소득세', '국민연금', '건강보험', '장기요양보험', '고용보험', '기타 공제']) {
     await page.getByRole('textbox', { name: label, exact: true }).fill(label === '근로소득세' ? '200000' : '0')

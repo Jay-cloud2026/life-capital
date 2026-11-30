@@ -10,6 +10,7 @@ import { projectCurrent } from '../engines/projection'
 import { money } from '../lib/format'
 import { CSV_HEADER, importPropertyCsv } from '../storage/propertyCsv'
 import { Modal } from '../components/Modal'
+import { AdvancedSettings, SettingsEditor } from '../components/SettingsEditor'
 import { DecimalField, MoneyField, newId, PrivacyCover, SelectField, TextField, thisMonth } from '../components/FinanceFields'
 const ScenarioChart = lazy(() => import('../components/ScenarioChart'))
 const HousingStrategiesPanel = lazy(() => import('./HousingStrategiesPanel'))
@@ -118,13 +119,22 @@ export default function RealEstatePage({ user, mode, hidden, onChange }: { user:
       </details>
     </section>}
     {mode === 'housing' && <>
-      <section className="panel editor-panel"><h2>대출·비용 가정 (직접 입력)</h2><p className="small-note">규제는 자동 적용하지 않습니다. LTV·DSR·DTI와 스트레스 금리를 변경 가능한 사용자 가정으로 계산하며 금융기관 승인 한도가 아닙니다.</p><div className="projection-config">
+      <SettingsEditor title="대출·비용 가정" startOpen={!settings.ruleAsOf} summary={<>
+        <p>연 소득 {fmt(settings.annualIncome)} · {settings.months}개월 · 금리 {settings.annualRate === null ? '미입력' : `${settings.annualRate}%`}</p>
+        <p>규제와 비용은 사용자 가정이며 금융기관 승인 한도가 아닙니다.</p>
+      </>}><div className="projection-config">
         <MoneyField label="대출 심사 가정 연 세전 소득" value={settings.annualIncome} onChange={v => setSetting({ annualIncome: v })} />
-        {(['ltv', 'dsr', 'dti', 'annualRate', 'stressRateAdd', 'acquisitionPercent', 'brokerPercent', 'liquidationCostPercent'] as const).map((key, i) => <DecimalField key={key} label={['LTV 가정', 'DSR 가정', 'DTI 가정', '주택대출 연 금리', '스트레스 금리 가산', '취득세 가정률', '중개 비용률', '금융자산 현금화 비용률'][i]} max={key === 'brokerPercent' ? 10 : 100} value={settings[key]} onChange={v => setSetting({ [key]: v })} />)}
+        <DecimalField label="LTV 가정" value={settings.ltv} onChange={ltv => setSetting({ ltv })} />
+        <DecimalField label="주택대출 연 금리" value={settings.annualRate} onChange={annualRate => setSetting({ annualRate })} />
         <DecimalField label="주택대출 기간" max={600} min={1} unit="개월" value={settings.months} onChange={v => { if (v !== null && Number.isInteger(v)) setSetting({ months: v }) }} />
+      </div>
+      {user.profile.annualSalary !== null && <button type="button" className="button secondary" onClick={() => setSetting({ annualIncome: user.profile.annualSalary })}>기본 정보의 계약 연봉 가져오기</button>}
+      <AdvancedSettings label="소득 한도·기존 부채·취득비용"><div className="projection-config">
+        {(['dsr', 'dti', 'stressRateAdd', 'acquisitionPercent', 'brokerPercent', 'liquidationCostPercent'] as const).map((key, i) => <DecimalField key={key} label={['DSR 가정', 'DTI 가정', '스트레스 금리 가산', '취득세 가정률', '중개 비용률', '금융자산 현금화 비용률'][i]} max={key === 'brokerPercent' ? 10 : 100} value={settings[key]} onChange={v => setSetting({ [key]: v })} />)}
         {(['annualExistingService', 'annualExistingMortgageService', 'annualOtherDebtInterest', 'fixedCosts', 'reserve'] as const).map((key, i) => <MoneyField key={key} label={['기존 전체 대출 연 원리금', '기존 주담대 연 원리금', '기타 대출 연 이자', '등기·이사·인테리어 등 고정 비용', '매수 후 유지할 비상금'][i]} value={settings[key]} onChange={v => setSetting({ [key]: v })} />)}
         <TextField label="규제 가정 기준일" type="date" value={settings.ruleAsOf} onChange={v => setSetting({ ruleAsOf: v })} /><TextField label="규제 가정 출처" value={settings.ruleSource} onChange={v => setSetting({ ruleSource: v })} />
-      </div><p className="small-note">DSR: 연 소득×가정 비율−기존 전체 원리금. DTI: 연 소득×가정 비율−기존 주담대 원리금−기타 대출 이자. 신규 원리금은 스트레스 금리·원리금균등으로 역산하고 실제 현금흐름 한도를 추가 적용합니다. 기존 부채 상환액은 미래에도 입력한 값으로 유지하는 가정입니다.</p></section>
+       </div><p className="small-note">미입력 규제·비용은 임의로 추정하지 않습니다. 적용할 비용·기존 채무가 없으면 0을 입력하세요. DSR은 총원리금, DTI는 기존 주담대 원리금과 기타 부채 이자를 차감합니다.</p></AdvancedSettings>
+      </SettingsEditor>
       {projection.errors.map(e => <div className="notice" key={e}>{e}</div>)}
       <section className="panel editor-panel"><h2>내 자산 vs 관심 아파트</h2>
         <p className="small-note">기초 연금·보유 부동산을 매수용 자산에 포함하지 않습니다. 미래 자산을 계산한 월만 비교합니다.</p>

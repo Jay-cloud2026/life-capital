@@ -57,6 +57,7 @@ test('dated tax estimates do not replace actual payroll deductions', async ({ pa
   await seed(page)
   await navigate(page, '급여 및 근무', isMobile)
   await page.getByLabel('급여 계산 월', { exact: true }).fill('2026-07')
+  await page.getByText('상세 설정 · 세금·원천징수·부양가족', { exact: true }).click()
   await page.getByRole('textbox', { name: '연간 총급여 (비과세 제외)', exact: true }).fill('50000000')
   await page.getByRole('textbox', { name: '연간 소득공제 합계 (근로소득공제 제외)', exact: true }).fill('0')
   await page.getByRole('textbox', { name: '연간 기타 세액공제 합계 (근로소득세액공제 제외)', exact: true }).fill('0')
@@ -246,6 +247,7 @@ test('national pension history imports locally and leaves retirement income unto
 test('dependent screening distinguishes unknown, eligible and duplicate claims', async ({ page, isMobile }) => {
   await seed(page)
   await navigate(page, '급여 및 근무', isMobile)
+  await page.getByText('상세 설정 · 세금·원천징수·부양가족', { exact: true }).click()
   const panel = page.locator('section').filter({ has: page.getByRole('heading', { name: '부양가족 기본공제 자격 점검 · 2025 귀속', exact: true }) })
   await expect(panel.getByRole('status')).toContainText('판정 보류')
   await panel.getByLabel('근로소득만 있습니까 (퇴직·양도 등 다른 소득 없음)', { exact: true }).selectOption('true')
@@ -353,6 +355,7 @@ test('monthly attribution is based on saved predictions and explicitly entered a
 
 test('NTS public worked example is looked up without annual-tax substitution', async ({ page, isMobile }) => {
   await seed(page); await navigate(page, '급여 및 근무', isMobile)
+  await page.getByText('상세 설정 · 세금·원천징수·부양가족', { exact: true }).click()
   await page.getByRole('textbox', { name: '원천징수 대상 월 급여 (비과세·제외 학자금 차감 후)', exact: true }).fill('3500000')
   await page.getByLabel('원천징수 지급일', { exact: true }).fill('2026-11-28')
   await page.getByRole('spinbutton', { name: '간이세액표 공제 가족 수 (본인 포함)', exact: true }).fill('4')

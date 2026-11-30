@@ -140,6 +140,13 @@ h2 { font-size: 16px; font-weight: 600; letter-spacing: -.5px; }
 .onboarding-brand .wordmark { font-size: 35px; line-height: 1; }
 .onboarding-brand p { color: var(--secondary); font-size: 12px; margin-top: 11px; }
 .toast { border-radius: 2px; }
+.settings-summary { color: var(--secondary); font-size: 13px; line-height: 1.7; margin-top: 12px; overflow-wrap: anywhere; }
+.settings-summary p + p { margin-top: 6px; }
+.settings-basic-title { font-size: 13px; margin: 22px 0 12px; }
+.settings-advanced > summary { font-weight: 600; }
+.settings-advanced-body { margin-top: 14px; }
+.settings-presets { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+.settings-presets .button[aria-pressed="true"] { background: var(--blue-soft); color: var(--text); border-color: var(--text); }
 
 @media (max-width: 1250px) {
   :root { --sidebar: 218px; }

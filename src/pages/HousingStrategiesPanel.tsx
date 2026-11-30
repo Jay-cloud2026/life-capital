@@ -8,6 +8,7 @@ import { currentOverrides, runProjection } from '../engines/projection'
 import { shiftMonth } from '../engines/salary'
 import { money } from '../lib/format'
 import { Modal } from '../components/Modal'
+import { AdvancedSettings } from '../components/SettingsEditor'
 import { CheckField, DecimalField, MoneyField, newId, SelectField, TextField } from '../components/FinanceFields'
 
 const ScenarioChart = lazy(() => import('../components/ScenarioChart'))
@@ -89,12 +90,13 @@ export default function HousingStrategiesPanel({ user, onChange }: { user: UserD
       <TextField label="주거 거래 이름" value={draft.name} onChange={name => setDraft({ ...draft, name })} />
       {(draft.kind === 'sell' || draft.kind === 'leaseOut') && <SelectField label="매도·반환 대상 자산" value={draft.accountId} onChange={accountId => setDraft({ ...draft, accountId })}><option value="">대상 선택</option>{availableProperties.map(a => <option value={a.id} key={a.id}>{a.name}</option>)}</SelectField>}
       <MoneyField label={draft.kind === 'buy' || draft.kind === 'leaseIn' ? '매수 가격·보증금' : '매도·반환 금액 (빈칸이면 거래월 평가액)'} value={draft.price} onChange={price => setDraft({ ...draft, price })} />
+    </div><AdvancedSettings label="거래 비용·현금 유지"><div className="form-grid">
       <MoneyField label="주거 거래 비용 합계" value={draft.costs} onChange={v => setDraft({ ...draft, costs: v ?? 0 })} />
       {(draft.kind === 'sell' || draft.kind === 'leaseOut') && <MoneyField label="직접 입력 매도·반환 세금" value={draft.saleTax} onChange={v => setDraft({ ...draft, saleTax: v ?? 0 })} />}
       {draft.kind === 'buy' && <DecimalField label="매수 후 주택 연 가격상승률" min={-100} max={1000} value={draft.annualGrowthPercent} onChange={v => setDraft({ ...draft, annualGrowthPercent: v ?? 0 })} />}
       <MoneyField label="거래 후 유지할 현금" value={draft.reserve} onChange={v => setDraft({ ...draft, reserve: v ?? 0 })} />
       <DecimalField label="선택 금융계정 현금화 비용률" value={draft.liquidationFeePercent} onChange={v => setDraft({ ...draft, liquidationFeePercent: v ?? 0 })} />
-    </div>
+    </div><p className="small-note">비용·세금·유지 현금 미입력 시 0원, 가격 상승률과 현금화 비용률은 0%를 적용합니다.</p></AdvancedSettings>
     <details className="advanced"><summary>거래 자금에 사용할 계정 선택</summary><p className="small-note">현금만으로 부족할 때 선택한 순서대로 금융자산을 현금화합니다. 아무것도 선택하지 않으면 임의 매도하지 않습니다. 연금·부동산·보증금은 제외합니다.</p>{user.wealth.accounts.filter(a => !['cash', 'property', 'leaseDeposit', 'pension'].includes(a.kind)).map(a => <CheckField key={a.id} label={`${a.name} 주택 자금 사용`} checked={draft.fundingAccountIds.includes(a.id)} onChange={checked => setDraft({ ...draft, fundingAccountIds: checked ? [...draft.fundingAccountIds, a.id] : draft.fundingAccountIds.filter(id => id !== a.id) })} />)}</details>
     {(draft.kind === 'buy' || draft.kind === 'leaseIn') && <><details className="advanced"><summary>신규 주택·전세 대출</summary><div className="form-grid"><MoneyField label="신규 주거 대출 금액" value={draft.loanAmount} onChange={v => setDraft({ ...draft, loanAmount: v ?? 0 })} /><DecimalField label="신규 주거 대출 연 금리" value={draft.loanRate} onChange={loanRate => setDraft({ ...draft, loanRate })} /><DecimalField label="신규 주거 대출 기간" min={1} max={1200} unit="개월" value={draft.loanMonths} onChange={v => { if (v !== null && Number.isInteger(v)) setDraft({ ...draft, loanMonths: v }) }} /><DecimalField label="신규 대출 중도상환 수수료율" value={draft.loanFee} onChange={v => setDraft({ ...draft, loanFee: v ?? 0 })} /><SelectField label="신규 주거 대출 상환 방식" value={draft.loanMethod} onChange={v => setDraft({ ...draft, loanMethod: v as Loan['method'] })}><option value="annuity">원리금균등</option><option value="equalPrincipal">원금균등</option><option value="interestOnly">만기일시</option></SelectField></div><p className="small-note">첫 약정 상환은 거래 다음 달입니다. 신규 대출 0원은 대출 없음 가정입니다. 입력은 은행 승인이나 법정 한도 검증을 대신하지 않습니다.</p></details>
       <CheckField label="실거주 전환 (기존 생활비의 주거 항목을 대체)" checked={draft.primaryResidence} onChange={primaryResidence => setDraft({ ...draft, primaryResidence })} />

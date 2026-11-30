@@ -19,6 +19,8 @@ test('empty onboarding, real/demo separation and persistence', async ({ page, is
   await page.getByRole('textbox', { name: '월평균 실수령액', exact: true }).fill('4000000')
   await expect(page.getByRole('textbox', { name: '월평균 실수령액', exact: true })).toHaveValue('4,000,000')
   await page.getByRole('textbox', { name: '월평균 생활비', exact: true }).fill('2000000')
+  await expect(page.getByRole('textbox', { name: '주식 및 금융투자', exact: true })).toBeHidden()
+  await page.getByText('상세 설정 · 연봉·보유 자산·개인 정보', { exact: true }).click()
   for (const name of ['현금 및 예적금', '주식 및 금융투자', '연금 및 퇴직연금', '부동산 및 임차 보증금', '총부채']) {
     await page.getByRole('textbox', { name, exact: true }).fill(name === '현금 및 예적금' ? '10000000' : '0')
   }

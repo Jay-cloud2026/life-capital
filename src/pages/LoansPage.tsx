@@ -4,6 +4,8 @@ import type { Loan, WealthData } from '../domain/wealth'
 import { calculateLoanSchedule } from '../engines/loan'
 import { money } from '../lib/format'
 import { Modal } from '../components/Modal'
+import { AdvancedSettings } from '../components/SettingsEditor'
+import { validMonth } from '../storage/financeValidation'
 import { CheckField, DecimalField, FinanceMetric, MoneyField, newId, PrivacyCover, SelectField, TextField, thisMonth } from '../components/FinanceFields'
 
 const ProjectionChart = lazy(() => import('../components/ProjectionChart'))
@@ -22,6 +24,9 @@ export default function LoansPage({ wealth, hidden, onChange }: {
   const registeredDebt = wealth.loans.reduce((sum, l) => sum + l.balance, 0)
   const interest = allSchedules.flat().reduce((sum, r) => sum + r.interest, 0)
   const fees = allSchedules.flat().reduce((sum, r) => sum + r.fee, 0)
+  const draftPayment = draft && draft.balance !== null && draft.annualRate !== null
+    && draft.graceMonths < draft.remainingMonths && validMonth(draft.firstPaymentMonth)
+    ? calculateLoanSchedule({ ...draft, balance: draft.balance, annualRate: draft.annualRate })[0]?.payment ?? 0 : null
   const fmt = (value: number | null) => money(value, hidden)
   function add() {
     setDraft({
@@ -53,16 +58,24 @@ export default function LoansPage({ wealth, hidden, onChange }: {
     </section>}
     <div className="notice subtle">첫 상환월은 입력 잔액 기준 남은 상환의 시작 월입니다. 그 전에는 잔액만 유지합니다. 금리는 연 명목금리/12로 이자를 계산하며 일할 계산·실제 납입일·연체·수수료 면제기간은 미반영입니다. 중도상환수수료는 입력한 고정 비율 가정입니다.</div>
     {draft && <Modal title="대출 상환 조건" onClose={() => setDraft(null)} wide><form onSubmit={e => { e.preventDefault(); save() }}><div className="form-body"><div className="form-grid">
-      <TextField label="대출 이름" value={draft.name} onChange={name => setDraft({ ...draft, name })} /><SelectField label="대출 유형" value={draft.kind} onChange={kind => setDraft({ ...draft, kind })}>{['주택담보대출', '신용대출', '전세대출', '집단대출', '정책대출', '자동차 할부', '기타'].map(kind => <option key={kind}>{kind}</option>)}</SelectField>
-      <MoneyField label="현재 대출 잔액" value={draft.balance} onChange={balance => setDraft({ ...draft, balance })} /><MoneyField label="최초 대출금 (참고)" value={draft.originalPrincipal} onChange={originalPrincipal => setDraft({ ...draft, originalPrincipal })} />
-      <TextField label="남은 첫 상환월" type="month" value={draft.firstPaymentMonth} onChange={firstPaymentMonth => setDraft({ ...draft, firstPaymentMonth })} /><DecimalField label="남은 대출 기간" unit="개월" max={1200} min={1} value={draft.remainingMonths} onChange={v => { if (v !== null && Number.isInteger(v)) setDraft({ ...draft, remainingMonths: v }) }} />
-      <DecimalField label="대출 연 금리" value={draft.annualRate} onChange={annualRate => setDraft({ ...draft, annualRate })} /><SelectField label="금리 방식" value={draft.rateType} onChange={v => setDraft({ ...draft, rateType: v as Loan['rateType'] })}><option value="fixed">고정금리</option><option value="variable">변동금리 (경로 직접 입력)</option></SelectField>
-      <SelectField label="상환 방식" value={draft.method} onChange={v => setDraft({ ...draft, method: v as Loan['method'] })}><option value="annuity">원리금균등</option><option value="equalPrincipal">원금균등</option><option value="interestOnly">만기일시</option></SelectField><DecimalField label="남은 거치기간" unit="개월" max={1199} value={draft.graceMonths} onChange={v => { if (v !== null && Number.isInteger(v)) setDraft({ ...draft, graceMonths: v }) }} />
+      <TextField label="대출 이름" value={draft.name} onChange={name => setDraft({ ...draft, name })} />
+      <MoneyField label="현재 대출 잔액" value={draft.balance} onChange={balance => setDraft({ ...draft, balance })} />
+      <DecimalField label="남은 대출 기간" unit="개월" max={1200} min={1} value={draft.remainingMonths} onChange={v => { if (v !== null && Number.isInteger(v)) setDraft({ ...draft, remainingMonths: v }) }} />
+      <DecimalField label="대출 연 금리" value={draft.annualRate} onChange={annualRate => setDraft({ ...draft, annualRate })} />
+      <SelectField label="상환 방식" value={draft.method} onChange={v => setDraft({ ...draft, method: v as Loan['method'] })}><option value="annuity">원리금균등</option><option value="equalPrincipal">원금균등</option><option value="interestOnly">만기일시</option></SelectField>
+    </div><p className="input-summary" aria-live="polite">첫 달 예상 납입 <strong>{fmt(draftPayment)}</strong></p>
+    <p className="small-note">첫 상환 {draft.firstPaymentMonth} · {draft.rateType === 'fixed' ? '고정금리' : '변동금리'} · 거치 {draft.graceMonths}개월</p>
+    <AdvancedSettings label="상환 시작·금리·중도상환"><div className="form-grid">
+      <SelectField label="대출 유형" value={draft.kind} onChange={kind => setDraft({ ...draft, kind })}>{['주택담보대출', '신용대출', '전세대출', '집단대출', '정책대출', '자동차 할부', '기타'].map(kind => <option key={kind}>{kind}</option>)}</SelectField>
+      <MoneyField label="최초 대출금 (참고)" value={draft.originalPrincipal} onChange={originalPrincipal => setDraft({ ...draft, originalPrincipal })} />
+      <TextField label="남은 첫 상환월" type="month" value={draft.firstPaymentMonth} onChange={firstPaymentMonth => setDraft({ ...draft, firstPaymentMonth })} />
+      <SelectField label="금리 방식" value={draft.rateType} onChange={v => setDraft({ ...draft, rateType: v as Loan['rateType'] })}><option value="fixed">고정금리</option><option value="variable">변동금리 (경로 직접 입력)</option></SelectField>
+      <DecimalField label="남은 거치기간" unit="개월" max={1199} value={draft.graceMonths} onChange={v => { if (v !== null && Number.isInteger(v)) setDraft({ ...draft, graceMonths: v }) }} />
       <MoneyField label="매월 추가 원금 상환" value={draft.extraMonthly} onChange={v => setDraft({ ...draft, extraMonthly: v ?? 0 })} /><DecimalField label="중도상환 수수료율" value={draft.prepaymentFeePercent} onChange={v => setDraft({ ...draft, prepaymentFeePercent: v ?? 0 })} /><SelectField label="중도상환 후 처리" value={draft.prepaymentMode} onChange={v => setDraft({ ...draft, prepaymentMode: v as Loan['prepaymentMode'] })}><option value="reducePayment">남은 만기 유지 · 월 납입액 감소</option><option value="shortenTerm">기존 납입 기준 유지 · 만기 단축</option></SelectField>
     </div><p className="small-note">상환표는 잔여 원금과 잔여 기간에서 시작합니다. 최초 대출금은 참고 정보이며 수입으로 더하지 않습니다. 금리 변경 시 원리금균등 납입액은 남은 계약 기간으로 다시 계산합니다.</p>
       {draft.rateType === 'variable' && <details className="advanced"><summary>월별 금리 변경 경로</summary>{draft.rateChanges.map(change => <div className="schedule-input-row" key={change.id}><TextField label="금리 변경 월" type="month" value={change.month} onChange={month => setDraft({ ...draft, rateChanges: draft.rateChanges.map(r => r.id === change.id ? { ...r, month } : r) })} /><DecimalField label="변경 연 금리" value={change.annualRate} onChange={v => setDraft({ ...draft, rateChanges: draft.rateChanges.map(r => r.id === change.id ? { ...r, annualRate: v ?? 0 } : r) })} /><button type="button" className="icon-button" aria-label="금리 변경 삭제" onClick={() => setDraft({ ...draft, rateChanges: draft.rateChanges.filter(r => r.id !== change.id) })}><Trash2 size={14} /></button></div>)}<button type="button" className="button secondary" onClick={() => setDraft({ ...draft, rateChanges: [...draft.rateChanges, { id: newId(), month: draft.firstPaymentMonth, annualRate: draft.annualRate ?? 0 }] })}><Plus size={14} />금리 변경 추가</button></details>}
       <details className="advanced"><summary>일회성 목돈 중도상환</summary>{draft.extraPayments.map(payment => <div className="schedule-input-row" key={payment.id}><TextField label="중도상환 월" type="month" value={payment.month} onChange={month => setDraft({ ...draft, extraPayments: draft.extraPayments.map(p => p.id === payment.id ? { ...p, month } : p) })} /><MoneyField label="목돈 상환액" value={payment.amount} onChange={v => setDraft({ ...draft, extraPayments: draft.extraPayments.map(p => p.id === payment.id ? { ...p, amount: v ?? 0 } : p) })} /><button type="button" className="icon-button" aria-label="목돈 상환 삭제" onClick={() => setDraft({ ...draft, extraPayments: draft.extraPayments.filter(p => p.id !== payment.id) })}><Trash2 size={14} /></button></div>)}<button type="button" className="button secondary" onClick={() => setDraft({ ...draft, extraPayments: [...draft.extraPayments, { id: newId(), month: draft.firstPaymentMonth, amount: 0 }] })}><Plus size={14} />목돈 상환 추가</button></details>
-    </div><div className="modal-footer"><button type="button" className="button secondary" onClick={() => setDraft(null)}>취소</button><button type="submit" className="button primary" disabled={draft.balance === null || draft.annualRate === null}>대출 저장</button></div></form></Modal>}
+    </AdvancedSettings></div><div className="modal-footer"><button type="button" className="button secondary" onClick={() => setDraft(null)}>취소</button><button type="submit" className="button primary" disabled={draft.balance === null || draft.annualRate === null}>대출 저장</button></div></form></Modal>}
     {removing && <Modal title="대출을 삭제할까요?" onClose={() => setRemoving(null)}><div className="form-body"><p>대출 기반 집계 중이면 부채도 달라집니다. 실제 원금 상환으로 기록하지 않습니다.</p></div><div className="modal-footer"><button className="button secondary" onClick={() => setRemoving(null)}>취소</button><button className="button danger" onClick={() => { if (onChange({ ...wealth, loans: wealth.loans.filter(l => l.id !== removing) })) { setRemoving(null); setOffset(0) } }}>대출 삭제 실행</button></div></Modal>}
   </div>
 }

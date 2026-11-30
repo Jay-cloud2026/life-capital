@@ -64,12 +64,17 @@ test('zero-rate loan and monthly projection preserve principal accounting', asyn
   await expect(page.locator('.loan-highlights').first()).toContainText('10만 원')
   await expect(page.locator('.finance-results').first().locator('.finance-metric').nth(1)).toContainText('0원')
   await navigate(page, '미래 자산', isMobile)
+  await expect(page.getByRole('button', { name: '설정 완료', exact: true })).toBeVisible()
+  await page.getByText('상세 설정 · 물가·생활비·유지 현금', { exact: true }).click()
   await page.getByRole('spinbutton', { name: '시뮬레이션 기간', exact: true }).fill('12')
   for (const name of ['연 물가상승률', '연 기본 급여 상승률', '연 기본 생활비 상승률']) {
     await page.getByRole('spinbutton', { name, exact: true }).fill('0')
   }
   await page.getByRole('textbox', { name: '추가상환·투자 전 유지할 현금', exact: true }).fill('0')
   await expect(page.locator('.finance-results').first().locator('.finance-metric').first()).toContainText('1,280만 원')
+  await page.getByRole('button', { name: '설정 완료', exact: true }).click()
+  await expect(page.getByRole('spinbutton', { name: '시뮬레이션 기간', exact: true })).toHaveCount(0)
+  await expect(page.locator('.settings-summary')).toContainText('1,280만 원')
   await expect(page.getByRole('alert')).toHaveCount(0)
   await page.getByRole('button', { name: '월별', exact: true }).click()
   const first = page.locator('tbody tr').first()

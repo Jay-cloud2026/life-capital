@@ -6,6 +6,7 @@ import { financialHealth, runRetirement, runStress } from '../engines/analysis'
 import { shiftMonth } from '../engines/salary'
 import { money } from '../lib/format'
 import { CheckField, DecimalField, FinanceMetric, MoneyField, PrivacyCover } from '../components/FinanceFields'
+import { AdvancedSettings, SettingsEditor } from '../components/SettingsEditor'
 const ScenarioChart = lazy(() => import('../components/ScenarioChart'))
 const MonteCarloPanel = lazy(() => import('./MonteCarloPanel'))
 const PensionPanel = lazy(() => import('./PensionPanel'))
@@ -27,15 +28,16 @@ export default function AnalysisPage({ user, hidden, onChange }: { user: UserDat
     {tab === 'probability' && <Suspense fallback={<div className="chart-loading">확률 모델 불러오는 중…</div>}><MonteCarloPanel user={user} onChange={onChange} /></Suspense>}
     {tab === 'household' && <Suspense fallback={<p>가구 비교 불러오는 중…</p>}><HouseholdPanel user={user} /></Suspense>}
     {tab === 'retirement' && <>
-      <section className="panel editor-panel"><h2>일을 그만둔 이후의 현금흐름</h2><p className="small-note">은퇴 가정은 이 화면에만 적용합니다. 실제 급여·자산·다른 미래 자산 설정을 바꾸지 않습니다.</p><div className="projection-config">
+      <SettingsEditor title="일을 그만둔 이후의 현금흐름" startOpen={!a.retirementMonth} summary={<p>은퇴 월 {a.retirementMonth ?? '미입력'} · 월 생활비 {fmt(a.retirementExpenses)} · 월 연금 {fmt(a.monthlyPension)}</p>}><div className="projection-config">
         <label className="field"><span>은퇴 월</span><input aria-label="은퇴 월" type="month" value={a.retirementMonth ?? ''} onChange={e => setAnalysis({ retirementMonth: e.target.value || null })} /></label>
         <MoneyField label="은퇴 첫달 월 생활비" value={a.retirementExpenses} onChange={v => setAnalysis({ retirementExpenses: v })} /><MoneyField label="은퇴 후 월 세후 연금 합계" value={a.monthlyPension} onChange={v => setAnalysis({ monthlyPension: v })} />
-        <label className="field"><span>외부 연금 수령 시작 월 (빈칸은 은퇴 월)</span><input aria-label="외부 연금 수령 시작 월" type="month" value={a.pensionStartMonth ?? ''} onChange={e => setAnalysis({ pensionStartMonth: e.target.value || null })} /></label>
         <DecimalField label="필요 자산 산정 연 인출률" value={a.withdrawalPercent} onChange={v => setAnalysis({ withdrawalPercent: v })} />
+      </div><AdvancedSettings label="연금 시작·은퇴 후 수익과 비용"><div className="projection-config">
+        <label className="field"><span>외부 연금 수령 시작 월 (빈칸은 은퇴 월)</span><input aria-label="외부 연금 수령 시작 월" type="month" value={a.pensionStartMonth ?? ''} onChange={e => setAnalysis({ pensionStartMonth: e.target.value || null })} /></label>
         <DecimalField label="은퇴 후 투자·연금 연 가격수익률" min={-100} value={a.retirementReturnPercent} onChange={v => setAnalysis({ retirementReturnPercent: v })} />
         <DecimalField label="은퇴 생활비 연 상승률" min={-50} value={a.retirementInflationPercent} onChange={v => setAnalysis({ retirementInflationPercent: v })} />
         <DecimalField label="금융자산 인출·현금화 비용률" value={a.liquidationFeePercent} onChange={v => setAnalysis({ liquidationFeePercent: v })} />
-      </div><p className="small-note">필요 자산 = max(월 생활비−월 연금, 0)×12÷연 인출률. 이 단순 지표는 대출 부담·세금·수익 변동을 모두 포함하지 않으며 안정적인 은퇴를 보장하지 않습니다.</p></section>
+      </div></AdvancedSettings><p className="small-note">필요 자산은 연 생활비에서 연금을 차감한 뒤 인출률로 나눈 간이값입니다. 은퇴 가정은 다른 화면의 실제 데이터를 바꾸지 않습니다.</p></SettingsEditor>
       {retirement?.error && <div className="notice">{retirement.error}</div>}
       {retirement?.projection && <><div className="finance-results"><FinanceMetric label="단순 인출률 기준 필요 자산" value={retirement.requiredCapital} hidden={hidden} note="생활비와 연금 차액 기준 · 은퇴 보장 아님" /><FinanceMetric label="완료 구간말 예상 순자산" value={retirement.projection.rows.at(-1)?.netWorth ?? null} hidden={hidden} /><div className="finance-metric"><span>필수 지출 충족 계산 개월</span><strong>{retirement.projection.rows.length}<em>개월</em></strong><small>은퇴 전 포함 · 설정한 전체 기간 기준</small></div><div className="finance-metric"><span>첫 필수 현금 부족</span><strong>{retirement.projection.failure?.month ?? (retirement.projection.errors.length ? '입력 확인' : '계산 기간 내 없음')}</strong><small>자산 고갈과 현금 접근 제한을 구분해야 합니다</small></div></div>
         {retirement.projection.errors.map(e => <div className="notice" key={e}>{e}</div>)}
@@ -50,10 +52,11 @@ export default function AnalysisPage({ user, hidden, onChange }: { user: UserDat
         <DecimalField label="금융투자 가격 충격" min={-100} max={0} value={a.stress.investmentShockPercent} onChange={v => setAnalysis({ stress: { ...a.stress, investmentShockPercent: v ?? 0 } })} />
         <DecimalField label="부동산 가격 충격" min={-100} max={0} value={a.stress.propertyShockPercent} onChange={v => setAnalysis({ stress: { ...a.stress, propertyShockPercent: v ?? 0 } })} />
         <DecimalField label="전체 대출 금리 가산" unit="%p" value={a.stress.loanRateDelta} onChange={v => setAnalysis({ stress: { ...a.stress, loanRateDelta: v ?? 0 } })} />
+      </div><AdvancedSettings label="일회성 지출·물가·성과급·부업"><div className="projection-config">
         <MoneyField label="시작 월 갑작스러운 목돈 지출" value={a.stress.oneOffExpense} onChange={v => setAnalysis({ stress: { ...a.stress, oneOffExpense: v ?? 0 } })} />
         <DecimalField label="물가·기본 생활비 상승률 가산" unit="%p" value={a.stress.inflationDelta} onChange={v => setAnalysis({ stress: { ...a.stress, inflationDelta: v ?? 0 } })} />
         <DecimalField label="현금 부업 매출 감소율" value={a.stress.sideIncomeCutPercent} onChange={v => setAnalysis({ stress: { ...a.stress, sideIncomeCutPercent: v ?? 0 } })} />
-      </div><CheckField label="별도로 등록한 성과급 전부 미지급" checked={a.stress.bonusCancelled} onChange={v => setAnalysis({ stress: { ...a.stress, bonusCancelled: v } })} /><p className="small-note">부업·성과급 충격은 미래 현금흐름 기준이 상세 설정일 때 반영됩니다. 직접 실수령액에 이미 포함된 성과급은 분리해 없앨 수 없습니다. 물가 충격은 상세 지출 항목에도 동일 %p 가산합니다.</p></section>
+      </div><CheckField label="별도로 등록한 성과급 전부 미지급" checked={a.stress.bonusCancelled} onChange={v => setAnalysis({ stress: { ...a.stress, bonusCancelled: v } })} /><p className="small-note">부업·성과급 충격은 미래 현금흐름 기준이 상세 설정일 때 반영됩니다. 직접 실수령액에 이미 포함된 성과급은 분리해 없앨 수 없습니다. 물가 충격은 상세 지출 항목에도 동일 %p 가산합니다.</p></AdvancedSettings></section>
       {stress && <><div className="finance-results"><FinanceMetric label="시작 시점 가격 하락액" value={stress.immediateLoss} hidden={hidden} /><FinanceMetric label="동일 기간말 기준 순자산" value={stress.baseline.rows.length === user.wealth.projection.months ? stress.baseline.rows.at(-1)?.netWorth ?? null : null} hidden={hidden} /><FinanceMetric label="동일 기간말 위기 순자산" value={stress.stressed.rows.length === user.wealth.projection.months ? stress.stressed.rows.at(-1)?.netWorth ?? null : null} hidden={hidden} /><div className="finance-metric"><span>위기 시 첫 필수 현금 부족</span><strong>{stress.stressed.failure?.month ?? (stress.stressed.errors.length ? '입력 확인' : '계산 기간 내 없음')}</strong><small>부족 이후 결과를 연장하지 않습니다</small></div></div>{stress.stressed.errors.map(e => <div className="notice" key={e}>{e}</div>)}<section className="panel editor-panel"><h2>기준 vs 위기 경로</h2><div className="projection-chart"><Suspense fallback={<div className="chart-loading">위기 경로 계산 중…</div>}><ScenarioChart series={[{ id: 'base', name: '기준', rows: stress.baseline.rows }, { id: 'stress', name: '복합 위기', rows: stress.stressed.rows }]} /></Suspense></div></section></>}
     </>}
     {tab === 'health' && <section className="panel editor-panel"><h2>근거를 공개하는 재무 지표</h2><div className="table-scroll"><table><thead><tr><th>지표</th><th>계산값</th><th>계산 기준</th></tr></thead><tbody>{[
