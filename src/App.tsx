@@ -70,9 +70,9 @@ const pages = groups.flatMap(group => group.pages)
 const mobileQuery = '(max-width: 760px), (max-width: 950px) and (pointer: coarse)'
 const mobilePages = [
   { id: 'home', label: '홈', icon: Home },
-  { id: 'assets', label: '자산', icon: Wallet },
-  { id: 'projection', label: '미래', icon: TrendingUp },
+  { id: 'assets', label: '재무', icon: Wallet },
   { id: 'market', label: '부동산', icon: Building2 },
+  { id: 'projection', label: '미래', icon: TrendingUp },
 ]
 const assetKinds = [
   { key: 'cash', label: '현금 및 예적금', color: 'var(--chart-primary)' },
@@ -96,6 +96,7 @@ export default function App() {
   const [demoData, setDemoData] = useState(createDemoData)
   const [pageId, setPageId] = useState('home')
   const [mobileOpen, setMobileOpen] = useState(false)
+  const [desktopOpen, setDesktopOpen] = useState(false)
   const [editing, setEditing] = useState(false)
   const [onboarding, setOnboarding] = useState(!loaded.state.user.onboardingDismissed && !loaded.error)
   const [confirm, setConfirm] = useState<'reset' | 'restore' | null>(null)
@@ -134,6 +135,7 @@ export default function App() {
   const privacy = state.preferences.privacy
   const fmt = (value: number | null) => money(value, privacy)
   const currentPage = pages.find(page => page.id === pageId)!
+  const currentGroup = groups.find(group => group.pages.includes(currentPage))!
   const today = new Date()
   const currentMonth = localMonth()
   const sortedRecords = [...user.records].sort((a, b) => a.month.localeCompare(b.month))
@@ -192,9 +194,9 @@ export default function App() {
   }, [toast])
   useEffect(() => {
     const query = window.matchMedia(mobileQuery)
-    const closeOnDesktop = () => { if (!query.matches) setMobileOpen(false) }
-    query.addEventListener('change', closeOnDesktop)
-    return () => query.removeEventListener('change', closeOnDesktop)
+    const closeDirectory = () => { setMobileOpen(false); setDesktopOpen(false) }
+    query.addEventListener('change', closeDirectory)
+    return () => query.removeEventListener('change', closeDirectory)
   }, [])
   useEffect(() => {
     if (!mobileOpen) return
@@ -222,7 +224,7 @@ export default function App() {
     }
   }, [mobileOpen])
 
-  function navigate(id: string) { setPageId(id); setMobileOpen(false); window.scrollTo({ top: 0 }) }
+  function navigate(id: string) { setPageId(id); setMobileOpen(false); setDesktopOpen(false); window.scrollTo({ top: 0 }) }
   function edit() {
     if (privacy) { setToast('정보 가리기를 해제한 뒤 수정할 수 있습니다.'); return }
     setEditing(true)
@@ -339,13 +341,19 @@ export default function App() {
       </a>
       <button className="mobile-close icon-button" aria-label="메뉴 닫기" onClick={() => setMobileOpen(false)}><X size={20} /></button>
       <div className="workspace-label"><div>나의 재무 설계<small>오늘부터, 다음의 나까지.</small></div><ShieldCheck size={15} /></div>
-      <nav aria-label="전체 메뉴">{groups.map(group => <section className="nav-group" key={group.title}>
+      <nav className="sidebar-primary" aria-label="핵심 메뉴">
+        {mobilePages.map(({ id, label, icon: Icon }) => <button type="button" className={`nav-item ${currentGroup.pages.some(page => page.id === id) ? 'active' : ''}`}
+          key={id} onClick={() => navigate(id)} aria-current={pageId === id ? 'page' : undefined}><Icon size={18} /><span>{label}</span></button>)}
+        <button type="button" className={`nav-item ${desktopOpen || currentGroup.title === 'SYSTEM' ? 'active' : ''}`} aria-label="더보기 메뉴 열기"
+          aria-expanded={desktopOpen} aria-controls="full-menu" onClick={() => setDesktopOpen(!desktopOpen)}><Menu size={18} /><span>더보기</span></button>
+      </nav>
+      {(mobileOpen || desktopOpen) && <nav id="full-menu" className="nav-directory" aria-label="전체 메뉴">{groups.map(group => <section className="nav-group" key={group.title}>
         <h2>{group.title}</h2>
         {group.pages.map(page => <button key={page.id} className={`nav-item ${pageId === page.id ? 'active' : ''}`} onClick={() => navigate(page.id)} aria-current={pageId === page.id ? 'page' : undefined}>
           <page.icon size={17} strokeWidth={1.7} /><span>{page.title}</span>
           {!implementedPages.has(page.id) && <span className="nav-planned" title={`Phase ${page.phase} 예정`}>예정</span>}
         </button>)}
-      </section>)}</nav>
+      </section>)}</nav>}
       <div className="sidebar-bottom"><ShieldCheck size={16} /><div>내 데이터는 내 브라우저에<small>외부 서버로 전송하지 않습니다</small></div></div>
     </aside>
 
@@ -367,7 +375,11 @@ export default function App() {
           <div className="hero-statement"><div className="eyebrow hero-brand">AFTR.</div><h1 aria-label="See what comes next.">See what<br />comes next.</h1></div>
           <div className="hero-intro"><p className="hero-korean">오늘의 선택, 내일의 자산.</p><p className="hero-description">당신의 소득부터 미래의 자산까지.<br />아직 오지 않은 내일을 시뮬레이션하세요.</p><button className="button primary" onClick={edit}>내 정보 설정 <ArrowRight size={16} /></button><span className="hero-footnote">미래를 정하는 대신, 가능성을 살펴보세요.</span></div>
         </div> : <div className="page-heading">
-          <div><div className="eyebrow">AFTR. / MY FINANCIAL WORKSPACE</div><h1>{currentPage.title}</h1><p>{pageId === 'settings' ? '나에게 맞는 환경과 안전한 데이터 관리를 설정하세요.' : pageId === 'records' ? '실제 자산의 변화를 월별 기록으로 남기세요.' : '계산 가능한 근거 위에, 더 나은 선택을 준비합니다.'}</p></div>
+           <div><h1>{currentPage.title}</h1></div>
+         </div>}
+        {pageId !== 'home' && <div className="workspace-links" role="group" aria-label="관련 기능">
+          {currentGroup.pages.map(page => <button type="button" key={page.id} className="text-button"
+            aria-current={page.id === pageId ? 'page' : undefined} onClick={() => navigate(page.id)}>{page.title}</button>)}
         </div>}
 
         {pageId === 'home' && <>
@@ -470,7 +482,8 @@ export default function App() {
         <footer className="page-footer"><span className="footer-brand">AFTR. <span>See what comes next.</span></span><span>오늘의 선택, 내일의 자산. · 로컬 우선 설계</span></footer>
       </main>
       <nav className="mobile-nav" aria-label="모바일 빠른 메뉴">
-        {mobilePages.map(({ id, label, icon: Icon }) => <button key={id} onClick={() => navigate(id)} aria-current={pageId === id ? 'page' : undefined}>
+        {mobilePages.map(({ id, label, icon: Icon }) => <button key={id} className={currentGroup.pages.some(page => page.id === id) ? 'active' : undefined}
+          onClick={() => navigate(id)} aria-current={pageId === id ? 'page' : undefined}>
           <Icon size={21} strokeWidth={1.7} aria-hidden="true" /><span>{label}</span>
         </button>)}
         <button ref={menuButton} className={mobilePages.some(page => page.id === pageId) ? undefined : 'active'} aria-label="더보기 메뉴 열기"

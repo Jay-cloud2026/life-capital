@@ -1,4 +1,5 @@
 export type PropertyKind = 'trade' | 'rent'
+export type PropertyTenure = 'trade' | 'jeonse' | 'monthly'
 export const officialSaleSource = '국토교통부 아파트 매매 실거래가 상세 자료'
 
 export interface PropertyQuery {
@@ -32,6 +33,43 @@ export const propertyAreas = [
   { label: '광교 · 용인 상현동', region: '41465', neighborhoods: ['상현동'] },
   { label: '판교', region: '41135', neighborhoods: ['판교동', '삼평동', '백현동', '운중동'] },
 ]
+
+export function contractMonths(end: string, count: number) {
+  const date = new Date(`${end}-01T00:00:00Z`)
+  if (!Number.isFinite(+date)) return []
+  return Array.from({ length: count }, () => {
+    const month = date.toISOString().slice(0, 7).replace('-', '')
+    date.setUTCMonth(date.getUTCMonth() - 1)
+    return month
+  })
+}
+
+export function nextPropertyQuery(pages: PropertyPage[], kind: PropertyKind, region: string, months: string[]): PropertyQuery | null {
+  const scoped = pages.filter(page => page.kind === kind && page.region === region)
+  const missing = months.find(month => !scoped.some(page => page.month === month && page.page === 1))
+  if (missing) return { kind, region, month: missing, page: 1 }
+  for (const month of months) {
+    const records = scoped.filter(page => page.month === month)
+    const first = records.find(page => page.page === 1)!
+    const known = new Set(records.filter(page => page.totalCount === first.totalCount).map(page => page.page))
+    for (let page = 2; page <= Math.min(9999, Math.ceil(first.totalCount / 100)); page++) {
+      if (!known.has(page)) return { kind, region, month, page }
+    }
+  }
+  return null
+}
+
+export function completePropertyMonth(pages: PropertyPage[]) {
+  const first = pages.find(page => page.page === 1)
+  if (!first) return false
+  const count = Math.max(1, Math.ceil(first.totalCount / 100))
+  return pages.length === count && pages.every(page => page.totalCount === first.totalCount && page.page <= count)
+}
+
+export function tenureMatches(row: OfficialTrade, tenure: PropertyTenure) {
+  if (tenure === 'trade') return row.monthlyRent === null
+  return tenure === 'jeonse' ? row.monthlyRent === 0 : (row.monthlyRent ?? 0) > 0
+}
 
 export function tradeGroup(row: OfficialTrade) {
   // Do not group identical names when a lot or legal neighborhood is missing.

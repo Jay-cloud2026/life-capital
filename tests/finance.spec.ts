@@ -16,8 +16,8 @@ async function seed(page: Page, bonusBases = false) {
   }, state)
   await page.goto('/')
 }
-async function navigate(page: Page, title: string, mobile: boolean) {
-  if (mobile) await page.getByRole('button', { name: '메뉴 열기' }).click()
+async function navigate(page: Page, title: string, _mobile: boolean) {
+  await page.getByRole('button', { name: '더보기 메뉴 열기', exact: true }).click()
   await page.getByRole('navigation').getByRole('button', { name: title, exact: true }).click()
 }
 

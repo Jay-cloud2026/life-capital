@@ -4,8 +4,8 @@ import { projectionUser } from '../src/test/fixtures'
 import { shiftMonth } from '../src/engines/salary'
 import { thisMonth } from '../src/components/FinanceFields'
 
-async function navigate(page: Page, title: string, mobile: boolean) {
-  if (mobile) await page.getByRole('button', { name: '메뉴 열기' }).click()
+async function navigate(page: Page, title: string, _mobile: boolean) {
+  await page.getByRole('button', { name: '더보기 메뉴 열기', exact: true }).click()
   await page.getByRole('navigation').getByRole('button', { name: title, exact: true }).click()
 }
 async function seed(page: Page) {

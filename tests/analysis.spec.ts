@@ -3,14 +3,14 @@ import { createEmptyState } from '../src/domain/defaults'
 import { projectionUser, account } from '../src/test/fixtures'
 import { thisMonth } from '../src/components/FinanceFields'
 
-test('retirement, combined stress and privacy use real calculations', async ({ page, isMobile }) => {
+test('retirement, combined stress and privacy use real calculations', async ({ page }) => {
   const state = createEmptyState(); state.user = projectionUser(); state.user.onboardingDismissed = true
   state.user.wealth.projection.startMonth = thisMonth()
   state.user.wealth.accounts.push(account({ id: 'etf', kind: 'investment', value: 500000 }))
   state.user.simulation.analysis = { ...state.user.simulation.analysis, retirementMonth: thisMonth(), retirementExpenses: 100000, monthlyPension: 0, withdrawalPercent: 4, retirementReturnPercent: 0, retirementInflationPercent: 0, liquidationFeePercent: 0 }
   await page.addInitScript(value => localStorage.setItem('life-capital:v4', JSON.stringify(value)), state)
   await page.goto('/')
-  if (isMobile) await page.getByRole('button', { name: '메뉴 열기' }).click()
+  await page.getByRole('button', { name: '더보기 메뉴 열기', exact: true }).click()
   await page.getByRole('navigation').getByRole('button', { name: '경제적 자유', exact: true }).click()
   await expect(page.locator('.finance-results').first().locator('.finance-metric').first()).toContainText('3,000만 원')
   await expect(page.getByRole('alert')).toContainText('필수 자금 부족')

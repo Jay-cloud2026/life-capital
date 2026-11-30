@@ -3,8 +3,8 @@ import { createEmptyState } from '../src/domain/defaults'
 import { projectionUser } from '../src/test/fixtures'
 import { CSV_HEADER } from '../src/storage/propertyCsv'
 import { thisMonth } from '../src/components/FinanceFields'
-async function navigate(page: Page, title: string, mobile: boolean) {
-  if (mobile) await page.getByRole('button', { name: '메뉴 열기' }).click()
+async function navigate(page: Page, title: string, _mobile: boolean) {
+  await page.getByRole('button', { name: '더보기 메뉴 열기', exact: true }).click()
   await page.getByRole('navigation').getByRole('button', { name: title, exact: true }).click()
 }
 test('CSV creates source-labelled, separate area records without pretending an API is connected', async ({ page, isMobile }) => {

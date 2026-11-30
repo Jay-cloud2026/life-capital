@@ -10,6 +10,8 @@ test('responsive navigation stays usable at narrow widths and at the bottom of t
     await expect(quick).toHaveCount(0)
     const sidebar = page.locator('.sidebar')
     await expect(sidebar).toBeVisible()
+    await expect(page.getByRole('navigation', { name: '핵심 메뉴' }).getByRole('button')).toHaveCount(5)
+    await expect(page.getByRole('navigation', { name: '전체 메뉴' })).toHaveCount(0)
     expect((await sidebar.boundingBox())?.x).toBe(0)
     return
   }
@@ -18,14 +20,13 @@ test('responsive navigation stays usable at narrow widths and at the bottom of t
   await expect(quick.getByRole('button', { name: '홈', exact: true })).toHaveAttribute('aria-current', 'page')
   const bottom = (await quick.boundingBox())!
   expect(bottom.y + bottom.height).toBeCloseTo(640, 0)
-  expect((await quick.getByRole('button', { name: '자산', exact: true }).boundingBox())!.height).toBeGreaterThanOrEqual(44)
+  expect((await quick.getByRole('button', { name: '재무', exact: true }).boundingBox())!.height).toBeGreaterThanOrEqual(44)
   await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
   expect((await page.locator('.page-footer').boundingBox())!.y + (await page.locator('.page-footer').boundingBox())!.height).toBeLessThan(bottom.y)
   await quick.getByRole('button', { name: '부동산', exact: true }).click()
   await expect(page.locator('h1')).toHaveText('부동산 시장')
   await expect(quick.getByRole('button', { name: '부동산', exact: true })).toHaveAttribute('aria-current', 'page')
-  const month = page.getByLabel('공식 조회 계약 월', { exact: true })
-  await expect(month).toHaveCSS('font-size', '16px')
+  await expect(page.getByLabel('지역명 검색', { exact: true })).toHaveCSS('font-size', '16px')
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
   const more = quick.getByRole('button', { name: '더보기 메뉴 열기', exact: true })
   await more.click()
@@ -53,10 +54,11 @@ test('every menu renders without client errors or third-party requests', async (
   await page.getByRole('button', { name: '나중에 설정', exact: true }).click()
   await page.getByRole('button', { name: '데모 보기', exact: true }).click()
   for (const title of ['급여 및 근무', '수입 및 지출', '자산 및 투자', '대출 및 부채', '부동산 시장', '관심 아파트', '주택 구매 시뮬레이션', '미래 자산', '시나리오 비교', '목표 자산', '인생 타임라인', '경제적 자유', '실제 기록', '설정']) {
-    if (isMobile) await page.getByRole('button', { name: '메뉴 열기' }).click()
+    await page.getByRole('button', { name: '더보기 메뉴 열기', exact: true }).click()
     await page.getByRole('navigation').getByRole('button', { name: title, exact: true }).click()
     await expect(page.locator('.page-heading h1')).toHaveText(title)
-    if (!['실제 기록', '설정'].includes(title)) await expect(page.locator('.finance-workspace').first()).toBeVisible()
+    if (title === '부동산 시장') await expect(page.locator('.market-workspace')).toBeVisible()
+    else if (!['실제 기록', '설정'].includes(title)) await expect(page.locator('.finance-workspace').first()).toBeVisible()
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), title).toBe(true)
   }
   expect(errors).toEqual([])

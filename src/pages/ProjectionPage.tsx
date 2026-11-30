@@ -45,13 +45,15 @@ export default function ProjectionPage({ user, hidden, onChange }: {
       <TextField label="시뮬레이션 시작 월" type="month" value={config.startMonth} onChange={v => { if (validMonth(v)) setConfig({ startMonth: v }) }} />
       <DecimalField label="시뮬레이션 기간" unit="개월" min={1} max={1200} value={config.months} onChange={v => { if (v !== null && Number.isInteger(v)) setConfig({ months: v }) }} />
       <SelectField label="미래 현금흐름 기준" value={config.cashFlowMode} onChange={v => setConfig({ cashFlowMode: v as ProjectionSettings['cashFlowMode'] })}><option value="profile">기본 정보의 월평균 수입·생활비</option><option value="finance">급여·근무·성과급·부업·지출 설정</option></SelectField>
-      <DecimalField label="연 기본 급여 상승률" min={-100} value={config.salaryGrowthPercent} onChange={v => setConfig({ salaryGrowthPercent: v })} />
     </div>
+    <AdvancedSettings label="급여 상승률">
+    <DecimalField label="연 기본 급여 상승률" min={-100} value={config.salaryGrowthPercent} onChange={v => setConfig({ salaryGrowthPercent: v })} />
     <div className="settings-presets" aria-label="연 급여 상승률 예시">
       {([['동결', 0], ['완만', 2], ['성장', 4]] as const).map(([label, value]) => <button type="button" key={value} className="button secondary"
         aria-pressed={config.salaryGrowthPercent === value} onClick={() => setConfig({ salaryGrowthPercent: value })}>{label} {value}%</button>)}
     </div>
     <p className="small-note">상승률은 예시이며 직접 바꿀 수 있습니다. 실제 급여 인상을 보장하지 않습니다.</p>
+    </AdvancedSettings>
     {missingAssumptions && <div className="button-row"><button type="button" className="button secondary" onClick={() => setConfig({
       salaryGrowthPercent: config.salaryGrowthPercent ?? 0, expenseGrowthPercent: config.expenseGrowthPercent ?? 0,
       inflationPercent: config.inflationPercent ?? 0, cashReserve: config.cashReserve ?? 0,

@@ -40,7 +40,7 @@ export function createPublicPropertyWorker({ fetcher = (...args) => fetch(...arg
       const allowedOrigins = (env.ALLOWED_ORIGINS ?? 'https://jay-cloud2026.github.io').split(',')
       if (url.protocol !== 'https:') return json({ error: 'HTTPS 요청만 허용합니다.' }, 403)
       if (!origin || !allowedOrigins.includes(origin)) return json({ error: '허용되지 않은 사이트입니다.' }, 403)
-      const cors = { 'Access-Control-Allow-Origin': origin, 'Vary': 'Origin' }
+      const cors = { 'Access-Control-Allow-Origin': origin, 'Access-Control-Expose-Headers': 'Retry-After', 'Vary': 'Origin' }
       const reply = (body, status = 200, extra = {}) => json(body, status, { ...cors, ...extra })
       if (request.method === 'OPTIONS') {
         if (url.pathname !== '/api/property' || request.headers.get('Access-Control-Request-Method') !== 'GET'

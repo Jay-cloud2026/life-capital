@@ -17,5 +17,18 @@ for line in table.splitlines()[1:]:
 # Cities with non-autonomous districts are requested by district in RTMS.
 parents = {name.rsplit(" ", 1)[0] for name in districts.values() if " " in name}
 result = [[code, name] for code, name in sorted(districts.items()) if name not in parents]
-destination = Path(__file__).resolve().parents[1] / "src/data/propertyRegions.json"
-destination.write_text("[\n" + ",\n".join(json.dumps(row, ensure_ascii=False) for row in result) + "\n]\n")
+destination = Path(__file__).resolve().parents[1] / "src/data"
+(destination / "propertyRegions.json").write_text("[\n" + ",\n".join(json.dumps(row, ensure_ascii=False) for row in result) + "\n]\n")
+
+neighborhoods = {code: [] for code, _ in result}
+for line in table.splitlines()[1:]:
+    code, name, status = line.split("\t")[:3]
+    district = code[:5]
+    parent = districts.get(district, "")
+    if status == "존재" and district in neighborhoods and name.startswith(parent + " ") and code.endswith("00"):
+        area = name[len(parent) + 1:]
+        if " " not in area and area.endswith(("동", "가", "읍", "면")):
+            neighborhoods[district].append(area)
+(destination / "propertyNeighborhoods.json").write_text(
+    "{\n" + ",\n".join(json.dumps(code) + ": " + json.dumps(names, ensure_ascii=False) for code, names in neighborhoods.items()) + "\n}\n"
+)

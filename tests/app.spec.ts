@@ -6,8 +6,8 @@ async function start(page: Page) {
   await page.getByRole('button', { name: '나중에 설정' }).click()
 }
 
-async function navigate(page: Page, title: string, mobile: boolean) {
-  if (mobile) await page.getByRole('button', { name: '메뉴 열기' }).click()
+async function navigate(page: Page, title: string, _mobile: boolean) {
+  await page.getByRole('button', { name: '더보기 메뉴 열기', exact: true }).click()
   await page.getByRole('navigation').getByRole('button', { name: title, exact: true }).click()
 }
 

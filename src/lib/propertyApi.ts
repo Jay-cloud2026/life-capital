@@ -64,13 +64,15 @@ export function readPropertyCache() {
 }
 
 export function cachePropertyPage(page: PropertyPage, area: string, pages: PropertyPage[]) {
-  const next = [page, ...pages.filter(other => queryKey(other) !== queryKey(page))].slice(0, 48)
+  const next = [page, ...pages.filter(other => queryKey(other) !== queryKey(page) && (
+    page.page !== 1 || other.kind !== page.kind || other.region !== page.region || other.month !== page.month
+    || other.totalCount === page.totalCount))].slice(0, 48)
   try { localStorage.setItem(cacheKey, JSON.stringify({ pages: next, area })) } catch { /* Private mode or full storage. */ }
   return next
 }
 
 export class PropertyApiError extends Error {
-  constructor(message: string, readonly status: number, readonly code: string, readonly upstream: string) { super(message) }
+  constructor(message: string, readonly status: number, readonly code: string, readonly upstream: string, readonly retryAfter = 0) { super(message) }
 }
 
 export function fetchPropertyPage(endpoint: string, query: PropertyQuery) {
@@ -85,6 +87,7 @@ export function fetchPropertyPage(endpoint: string, query: PropertyQuery) {
       typeof data?.error === 'string' ? data.error.slice(0, 260) : '조회 서버가 오류를 반환했습니다.',
       response.status, /^[A-Z_]{1,40}$/.test(data?.diagnosticCode) ? data.diagnosticCode : '',
       /^\d{1,3}$/.test(data?.upstreamCode) ? data.upstreamCode : '',
+      Number(response.headers.get('Retry-After')) || 0,
     )
     if (!validPage(data) || queryKey(data) !== queryKey(query)) {
       throw new PropertyApiError('공식 거래 응답 형식을 확인할 수 없습니다.', response.status, 'INVALID_RESPONSE', '')

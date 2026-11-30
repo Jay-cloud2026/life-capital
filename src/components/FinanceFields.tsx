@@ -25,10 +25,10 @@ export function SelectField({ label, value, onChange, children }: {
   return <label className="field"><span>{label}</span><select aria-label={label} value={value} onChange={e => onChange(e.target.value)}>{children}</select></label>
 }
 
-export function TextField({ label, value, onChange, type = 'text', maxLength = 100, required = true }: {
-  label: string; value: string; onChange: (value: string) => void; type?: string; maxLength?: number; required?: boolean
+export function TextField({ label, value, onChange, type = 'text', maxLength = 100, required = true, placeholder }: {
+  label: string; value: string; onChange: (value: string) => void; type?: string; maxLength?: number; required?: boolean; placeholder?: string
 }) {
-  return <label className="field"><span>{label}</span><input aria-label={label} type={type} maxLength={maxLength} value={value} onChange={e => onChange(e.target.value)} required={required} /></label>
+  return <label className="field"><span>{label}</span><input aria-label={label} type={type} maxLength={maxLength} value={value} placeholder={placeholder} onChange={e => onChange(e.target.value)} required={required} /></label>
 }
 
 export function FinanceMetric({ label, value, hidden, note }: { label: string; value: number | null; hidden: boolean; note?: string }) {

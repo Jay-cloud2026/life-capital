@@ -113,6 +113,7 @@ describe('public HTTPS property Worker', () => {
     expect(oldSite.headers.get('Access-Control-Allow-Origin')).toBe(origin)
     expect(newSite.status).toBe(200)
     expect(newSite.headers.get('Access-Control-Allow-Origin')).toBe(cloudflareOrigin)
+    expect(newSite.headers.get('Access-Control-Expose-Headers')).toBe('Retry-After')
     expect(newSite.headers.get('Vary')).toBe('Origin')
     expect(fetcher).toHaveBeenCalledTimes(1)
     expect(cache.size()).toBe(1)

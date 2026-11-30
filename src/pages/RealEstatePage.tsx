@@ -85,8 +85,8 @@ export default function RealEstatePage({ user, mode, hidden, onChange }: { user:
     } catch (e) { setError(e instanceof Error ? e.message : 'CSV를 읽을 수 없습니다.') }
   }
   if (hidden) return <PrivacyCover />
+  if (mode === 'market') return <Suspense fallback={<p>부동산 시장을 불러오는 중…</p>}><OfficialPropertyPanel onSave={saveOfficial} /></Suspense>
   return <div className="finance-workspace">
-    {mode === 'market' && <Suspense fallback={<p>공식 자료 조회기 불러오는 중…</p>}><OfficialPropertyPanel onSave={saveOfficial} /></Suspense>}
     {mode === 'housing' && <Suspense fallback={<p>취득세 계산기 불러오는 중…</p>}><PropertyTaxPanel /></Suspense>}
     {mode === 'housing' && <Suspense fallback={<p>양도세 계산기 불러오는 중…</p>}><CapitalGainsPanel /></Suspense>}
     {mode !== 'housing' && <section className="panel editor-panel"><div className="inline-heading"><h2>관심 단지 · 전용면적별 기록</h2><div className="button-row no-margin"><button className="button secondary" onClick={() => { const url = URL.createObjectURL(new Blob([CSV_HEADER], { type: 'text/csv' })); const a = document.createElement('a'); a.href = url; a.download = 'apartment-template.csv'; a.click(); URL.revokeObjectURL(url) }}><Download size={14} />CSV 양식</button><button className="button secondary" onClick={() => file.current?.click()}><Upload size={14} />CSV 불러오기</button><button className="button primary" onClick={add}><Plus size={14} />단지·가격 등록</button></div></div>
