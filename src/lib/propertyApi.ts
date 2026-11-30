@@ -1,7 +1,34 @@
 import type { OfficialTrade, PropertyPage, PropertyQuery } from '../domain/propertyMarket'
+import { propertyApiEndpoint } from './deployment'
 
 const cacheKey = 'aftr:public-property:v2'
 const inFlight = new Map<string, Promise<PropertyPage>>()
+const connectionKey = 'aftr:property-connection:v1'
+export const configuredPropertyEndpoint = () => propertyApiEndpoint(window.location.origin, import.meta.env.VITE_PROPERTY_API_URL)
+
+type ConnectionStatus = {
+  query: PropertyQuery
+  checkedAt: string
+  http: number | null
+  code: string
+  upstream: string
+  count?: number
+  fetchedAt?: string
+}
+let latestConnection: ConnectionStatus | null = null
+
+export function readPropertyConnection(): ConnectionStatus | null {
+  if (latestConnection) return latestConnection
+  try {
+    const status = JSON.parse(sessionStorage.getItem(connectionKey) ?? 'null')
+    return status?.query && typeof status.checkedAt === 'string' ? status : null
+  } catch { return null }
+}
+
+function savePropertyConnection(status: ConnectionStatus) {
+  latestConnection = status
+  try { sessionStorage.setItem(connectionKey, JSON.stringify(status)) } catch { /* Session storage may be unavailable. */ }
+}
 
 export function queryKey(query: PropertyQuery) {
   return `${query.kind}:${query.region}:${query.month}:${query.page}`
@@ -64,7 +91,17 @@ export function fetchPropertyPage(endpoint: string, query: PropertyQuery) {
     }
     const { rows, totalCount, fetchedAt } = data as PropertyPage
     return { ...query, rows, totalCount, fetchedAt }
-  })().finally(() => inFlight.delete(url.href))
+  })().then(page => {
+    savePropertyConnection({ query, checkedAt: new Date().toISOString(), http: 200, code: '', upstream: '', count: page.totalCount, fetchedAt: page.fetchedAt })
+    return page
+  }, error => {
+    const response = error instanceof PropertyApiError ? error : null
+    savePropertyConnection({
+      query, checkedAt: new Date().toISOString(), http: response?.status ?? null,
+      code: response?.code || (response ? '' : 'NETWORK_OR_TIMEOUT'), upstream: response?.upstream ?? '',
+    })
+    throw error
+  }).finally(() => inFlight.delete(url.href))
   inFlight.set(url.href, pending)
   return pending
 }

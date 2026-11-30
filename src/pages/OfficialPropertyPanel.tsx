@@ -1,11 +1,11 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { SelectField, TextField, thisMonth } from '../components/FinanceFields'
 import regions from '../data/propertyRegions.json'
-import { areaSelection, priceChanges, propertyAreas, summarizePrices, tradeGroup } from '../domain/propertyMarket'
-import type { OfficialTrade, PropertyKind, PropertyPage, PropertyQuery } from '../domain/propertyMarket'
-import { propertyApiEndpoint, supportsLocalProxy } from '../lib/deployment'
+import { priceChanges, propertyAreas, summarizePrices, tradeGroup } from '../domain/propertyMarket'
+import type { OfficialTrade, PropertyKind, PropertyPage } from '../domain/propertyMarket'
+import { supportsLocalProxy } from '../lib/deployment'
 import { money } from '../lib/format'
-import { cachePropertyPage, fetchPropertyPage, PropertyApiError, queryKey, readPropertyCache } from '../lib/propertyApi'
+import { cachePropertyPage, configuredPropertyEndpoint, fetchPropertyPage, PropertyApiError, queryKey, readPropertyCache } from '../lib/propertyApi'
 
 const ScenarioChart = lazy(() => import('../components/ScenarioChart'))
 const dateTime = (iso: string) => new Date(iso).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })
@@ -35,7 +35,7 @@ export default function OfficialPropertyPanel({ onSave }: {
   onSave: (rows: OfficialTrade[], address: string) => boolean
 }) {
   const localProxy = supportsLocalProxy(window.location.origin)
-  const endpoint = propertyApiEndpoint(window.location.origin, import.meta.env.VITE_PROPERTY_API_URL)
+  const endpoint = configuredPropertyEndpoint()
   const [initial] = useState(readPropertyCache)
   const last = initial.pages[0]
   const [areaPreset, setAreaPreset] = useState(initial.area)
@@ -49,21 +49,20 @@ export default function OfficialPropertyPanel({ onSave }: {
   const [group, setGroup] = useState('')
   const [pages, setPages] = useState(initial.pages)
   const [busy, setBusy] = useState(false)
-  const [failure, setFailure] = useState<{ message: string; details: string; reached: boolean; auth: string }>()
-  const [lastSuccess, setLastSuccess] = useState<PropertyQuery>()
+  const [failure, setFailure] = useState('')
   const [savedMessage, setSavedMessage] = useState('')
   const compactMonth = month.replace('-', '')
-  const area = areaSelection(areaPreset, compactMonth)
+  // RTMS returns archived contracts under the current district code as well.
+  const area = propertyAreas.find(item => item.label === areaPreset)
   const query = { kind, region: area?.region ?? region.trim(), month: compactMonth, page: Number(page) }
   const result = pages.find(cached => queryKey(cached) === queryKey(query))
 
   async function run(next = query) {
     if (!endpoint || busy) return
-    setFailure(undefined)
-    setLastSuccess(undefined)
+    setFailure('')
     if (!/^\d{5}$/.test(next.region) || !/^(19|20)\d{2}(0[1-9]|1[0-2])$/.test(next.month)
       || next.month > thisMonth().replace('-', '') || !Number.isInteger(next.page) || next.page < 1 || next.page > 9999) {
-      setFailure({ message: '시·군·구 코드, 현재 이하 계약 월, 1~9,999 사이 조회 페이지를 확인하세요.', details: '', reached: false, auth: '미확인' })
+      setFailure('시·군·구 코드, 현재 이하 계약 월, 1~9,999 사이 조회 페이지를 확인하세요.')
       return
     }
     setBusy(true)
@@ -71,14 +70,10 @@ export default function OfficialPropertyPanel({ onSave }: {
     try {
       const data = await fetchPropertyPage(endpoint, next)
       setPages(existing => cachePropertyPage(data, areaPreset, existing))
-      setLastSuccess(next)
     } catch (error) {
-      if (error instanceof PropertyApiError) {
-        const auth = error.code === 'KEY_CONFIG' || ['20', '21', '30', '31', '32'].includes(error.upstream) ? '키 또는 권한 확인 필요' : '미확인'
-        setFailure({ message: error.message, details: [`HTTP ${error.status}`, error.code, error.upstream && `기관 코드 ${error.upstream}`].filter(Boolean).join(' · '), reached: true, auth })
-      } else {
-        setFailure({ message: localProxy ? '로컬 프록시에 연결할 수 없습니다. 프록시와 포트를 확인하세요.' : '조회 서버에 연결할 수 없습니다. 잠시 후 다시 시도하세요.', details: 'NETWORK_OR_TIMEOUT', reached: false, auth: '미확인' })
-      }
+      setFailure(error instanceof PropertyApiError && error.status === 429
+        ? '요청이 많습니다. 잠시 후 다시 조회하세요.'
+        : '실거래 자료를 가져오지 못했습니다. 잠시 후 다시 조회하세요. 연결 상태는 설정에서 확인할 수 있습니다.')
     } finally { setBusy(false) }
   }
 
@@ -87,10 +82,7 @@ export default function OfficialPropertyPanel({ onSave }: {
     if (last && result && needsRefresh(result)) void run()
   }, [])
 
-  const matchingPages = pages.filter(item => {
-    const scope = areaSelection(areaPreset, item.month)
-    return item.region === (scope?.region ?? query.region)
-  })
+  const matchingPages = pages.filter(item => item.region === query.region)
   const filtered = result?.rows.filter(row => (!area || area.neighborhoods.includes(row.neighborhood))
     && row.name.replace(/\s/g, '').toLowerCase().includes(name.replace(/\s/g, '').toLowerCase())
     && (!areaFilter || row.area === Number(areaFilter)) && (!floor || row.floor === Number(floor))) ?? []
@@ -118,8 +110,6 @@ export default function OfficialPropertyPanel({ onSave }: {
   const saleMedian = summarizePrices(comparableTrade)?.median
   const depositMedian = summarizePrices(comparableRent)?.median
   const ratio = completeMonth(currentTrade) && completeMonth(currentRent) && saleMedian && depositMedian ? depositMedian / saleMedian * 100 : null
-  const live = lastSuccess && queryKey(lastSuccess) === queryKey(query)
-
   function changePeriod(value: string) { setMonth(value); setPage('1') }
   function turnPage(next: number) {
     setPage(String(next))
@@ -147,19 +137,13 @@ export default function OfficialPropertyPanel({ onSave }: {
         <TextField label="공식 조회 페이지 (100건씩)" value={page} onChange={setPage} />
       </div>
     </details>
-    {area && <p className="small-note">{areaPreset} · {query.region} · 법정동 일치 거래만 표시{query.region === '41590' ? ' (구 화성시 코드)' : ''}</p>}
+    {area && <p className="small-note">{areaPreset}의 해당 법정동 거래만 표시합니다.</p>}
     <div className="button-row">
       <button className="button primary" disabled={busy || !endpoint} onClick={() => void run()}>{busy ? '공식 자료 조회 중…' : result ? '새로고침' : localProxy ? '로컬 프록시로 공식 자료 조회' : '공식 실거래 조회'}</button>
-      <button className="button secondary" disabled={busy || !endpoint} onClick={() => void run()}>연결 테스트</button>
       <button className="button secondary" disabled={busy || !month} onClick={() => changePeriod(previousMonth(month))}>이전 달 선택</button>
     </div>
-    <details open={!endpoint || !!failure}>
-      <summary>데이터 연결 상태 · {live ? '조회 성공' : failure ? '확인 필요' : result ? '저장된 조회 결과' : '미확인'}</summary>
-      <p className="small-note" aria-live="polite">서버: {live || failure?.reached ? '응답 확인' : endpoint ? '응답 미확인' : '주소 미설정'} · 인증: {live ? '조회 권한 확인' : failure?.auth ?? '미확인'} · 최근 호출: {busy ? '조회 중' : live ? '성공' : failure ? '실패' : '미확인'}{result && ` · 갱신: ${dateTime(result.fetchedAt)} (한국 시간)`}</p>
-      {!endpoint && <p className="small-note">공식 실거래 API 서버 연결을 준비 중입니다. 수동 입력·CSV 기능을 이용할 수 있습니다.</p>}
-      <p className="small-note">출처: <a href="https://www.data.go.kr/data/15126468/openapi.do" target="_blank" rel="noreferrer">매매 상세</a> · <a href="https://www.data.go.kr/data/15126474/openapi.do" target="_blank" rel="noreferrer">전월세</a>. 서버에는 조회 종류·코드·계약 월·페이지만 보냅니다.</p>
-    </details>
-    {failure && <p className="notice" role="alert">{failure.message}{result && ' 이전 조회 결과를 표시 중입니다.'}{failure.details && <small> ({failure.details})</small>}</p>}
+    {!endpoint && <p className="small-note">현재 실거래 조회를 사용할 수 없습니다. 수동 입력·CSV 기능을 이용할 수 있습니다.</p>}
+    {failure && <p className="notice" role="alert">{failure}{result && ' 이전 조회 결과를 표시 중입니다.'}</p>}
     {result && <>
       <div className="form-grid">
         <TextField label="실거래 단지명 검색" required={false} value={name} onChange={setName} />
@@ -220,6 +204,6 @@ export default function OfficialPropertyPanel({ onSave }: {
       }}>확인한 매매 가격을 관심 아파트에 저장</button>}
       {savedMessage && <p className="small-note" role="status">{savedMessage}</p>}
     </>}
-    <p className="small-note">신고 지연·정정·취소로 결과가 바뀔 수 있습니다. 조회만으로 관심 가격이나 내 재무정보를 변경하지 않습니다.</p>
+    <p className="small-note">출처: 국토교통부 <a href="https://www.data.go.kr/data/15126468/openapi.do" target="_blank" rel="noreferrer">매매 상세</a> · <a href="https://www.data.go.kr/data/15126474/openapi.do" target="_blank" rel="noreferrer">전월세</a>. 신고 지연·정정·취소로 결과가 바뀔 수 있습니다.</p>
   </section>
 }

@@ -2,7 +2,7 @@ import { lazy, Suspense, useMemo, useRef, useState } from 'react'
 import { Download, Plus, Trash2, Upload } from 'lucide-react'
 import type { UserData } from '../domain/types'
 import type { Apartment, HousingSettings } from '../domain/housing'
-import type { OfficialTrade } from '../domain/propertyMarket'
+import { officialSaleSource, type OfficialTrade } from '../domain/propertyMarket'
 import type { SimulationData } from '../domain/simulation'
 import { housingBudget, latestPrice, priceAt } from '../engines/housing'
 import { annuityPayment } from '../engines/loan'
@@ -18,7 +18,6 @@ const OfficialPropertyPanel = lazy(() => import('./OfficialPropertyPanel'))
 const PropertyTaxPanel = lazy(() => import('./PropertyTaxPanel'))
 const CapitalGainsPanel = lazy(() => import('./CapitalGainsPanel'))
 type Draft = { id: string; name: string; address: string; area: number | null; price: number | null; date: string; source: string }
-const officialSource = '국토교통부 아파트 매매 실거래가 상세 자료'
 const sourceNames = { official: '공식 실거래 저장', csv: 'CSV 입력', user: '사용자 입력' }
 
 export default function RealEstatePage({ user, mode, hidden, onChange }: { user: UserData; mode: 'market' | 'apartments' | 'housing'; hidden: boolean; onChange: (value: SimulationData) => boolean }) {
@@ -66,7 +65,7 @@ export default function RealEstatePage({ user, mode, hidden, onChange }: { user:
       const occurrence = (occurrences.get(key) ?? 0) + 1
       occurrences.set(key, occurrence)
       const id = `${key}:${occurrence}`
-      prices.set(id, { id, date: row.date, price: row.price, source: officialSource, cancelled: row.cancelled })
+      prices.set(id, { id, date: row.date, price: row.price, source: officialSaleSource, cancelled: row.cancelled })
     }
     const entry: Apartment = {
       id: found?.id ?? newId(), name: first.name, address, area: first.area, prices: [...prices.values()],

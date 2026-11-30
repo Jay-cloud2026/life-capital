@@ -5,18 +5,25 @@ import { thisMonth } from '../src/components/FinanceFields'
 import { readFile } from 'node:fs/promises'
 import { captureBase, createSnapshot } from '../src/engines/scenario'
 import { shiftMonth } from '../src/engines/salary'
+import { officialSaleSource } from '../src/domain/propertyMarket'
 
 test.afterEach(async ({ page }) => {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
 })
 
-async function seed(page: Page) {
+async function seed(page: Page, savedProperty = false) {
   const state = createEmptyState(); state.user = projectionUser(); state.user.onboardingDismissed = true
   state.user.wealth.accounts[0].value = 10000000
   state.user.finance.salary.ordinaryHourly = 10000
   state.user.finance.salary.extraDeductionPercent = 0
   state.user.finance.salary.workTypes[0].premiumPercent = 0
   state.user.wealth.projection.startMonth = thisMonth()
+  if (savedProperty) state.user.simulation.housing.apartments.push({
+    id: 'saved-apartment', name: '검증용 아파트', address: '테스트 주소', area: 84,
+    dataKind: 'official', updatedAt: new Date().toISOString(),
+    prices: [{ id: 'point', date: '2026-01-01', price: 6000000, source: officialSaleSource, cancelled: false }],
+    lowGrowth: 0, baseGrowth: 2, highGrowth: 4,
+  })
   await page.addInitScript(value => { if (!localStorage.getItem('life-capital:v4')) localStorage.setItem('life-capital:v4', JSON.stringify(value)) }, state)
   await page.goto('/')
 }
@@ -25,17 +32,19 @@ async function navigate(page: Page, title: string, mobile: boolean) {
   await page.getByRole('navigation').getByRole('button', { name: title, exact: true }).click()
 }
 test('a housing purchase plan transforms cash into property without changing actual accounts', async ({ page, isMobile }) => {
-  await seed(page)
+  await seed(page, true)
   await navigate(page, '주택 구매 시뮬레이션', isMobile)
   await page.getByRole('button', { name: '주거 전략 추가', exact: true }).click()
   await page.getByRole('textbox', { name: '주거 전략 이름', exact: true }).fill('가상 매수')
   await page.getByRole('button', { name: '주거 전략 저장', exact: true }).click()
   await page.getByRole('button', { name: '주거 거래 추가', exact: true }).click()
-  await page.getByRole('textbox', { name: '주거 거래 이름', exact: true }).fill('가상 주택')
-  await page.getByRole('textbox', { name: '매수 가격·보증금', exact: true }).fill('6000000')
+  await page.getByText('관심 아파트 실거래가 사용', { exact: true }).click()
+  await page.getByLabel('가져올 관심 아파트 실거래가').selectOption('saved-apartment')
+  await expect(page.getByRole('textbox', { name: '매수 가격·보증금', exact: true })).toHaveValue('6,000,000')
   await page.getByRole('button', { name: '주거 거래 저장', exact: true }).click()
   await page.getByLabel('미래 자산에 적용할 주거 전략', { exact: true }).selectOption({ label: '가상 매수' })
   await navigate(page, '미래 자산', isMobile)
+  await expect(page.getByText('적용한 주거 전략:', { exact: false })).toContainText('가상 매수')
   await expect(page.locator('.finance-results').first().locator('.finance-metric').nth(2)).toContainText('400만 원')
   const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('life-capital:v4')!))
   expect(stored.user.wealth.accounts[0].value).toBe(10000000)
@@ -149,22 +158,26 @@ test('official property viewer sends only public query fields and leaves asset r
     status: 502, contentType: 'application/json', body: JSON.stringify({ error: '기관 응답 오류', upstreamCode: '04' }),
   }))
   await page.getByRole('button', { name: '새로고침' }).click()
-  await expect(page.getByRole('alert')).toContainText('기관 코드 04')
+  await expect(page.getByRole('alert')).toContainText('이전 조회 결과를 표시 중입니다')
+  await expect(page.getByText('기관 코드 04', { exact: false })).toHaveCount(0)
   await expect(page.getByRole('button', { name: '테스트 전용 가상 단지', exact: true })).toBeVisible()
+  await navigate(page, '설정', isMobile)
+  await expect(page.getByText('기관 코드 04', { exact: false })).toBeVisible()
+  await navigate(page, '부동산 시장', isMobile)
 
   await page.route('http://127.0.0.1:8787/api/property?**', route => {
     const query = new URL(route.request().url()).searchParams
-    expect(query.get('region')).toBe('41590')
+    expect(query.get('region')).toBe('41597')
     const row = { lot: '1-2', area: 84, floor: 10, date: '2026-01-01', price: 500000000, monthlyRent: null, cancelled: false }
     return route.fulfill({ contentType: 'application/json', body: JSON.stringify({
-      fetchedAt: new Date().toISOString(), kind: 'trade', region: '41590', month: '202601', page: 1, totalCount: 2,
+      fetchedAt: new Date().toISOString(), kind: 'trade', region: '41597', month: '202601', page: 1, totalCount: 2,
       rows: [{ ...row, name: '동탄 표본', neighborhood: '청계동' }, { ...row, name: '화성 다른 지역 표본', neighborhood: '봉담읍' }],
     }) })
   })
   await page.getByRole('textbox', { name: '실거래 단지명 검색' }).clear()
   await page.getByLabel('주요 지역 바로가기').selectOption('동탄')
   await page.getByRole('textbox', { name: '공식 조회 계약 월', exact: true }).fill('2026-01')
-  await page.getByRole('button', { name: '연결 테스트' }).click()
+  await page.getByRole('button', { name: '로컬 프록시로 공식 자료 조회', exact: true }).click()
   await expect(page.getByRole('button', { name: '동탄 표본', exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: '화성 다른 지역 표본', exact: true })).toHaveCount(0)
   await page.reload()

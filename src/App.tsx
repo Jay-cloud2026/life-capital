@@ -35,6 +35,7 @@ const TimelinePage = lazy(() => import('./pages/TimelinePage'))
 const RealEstatePage = lazy(() => import('./pages/RealEstatePage'))
 const AnalysisPage = lazy(() => import('./pages/AnalysisPage'))
 const EncryptedBackupPanel = lazy(() => import('./components/EncryptedBackupPanel'))
+const PropertyConnectionPanel = lazy(() => import('./pages/PropertyConnectionPanel'))
 const implementedPages = new Set(['home', 'salary', 'cashflow', 'assets', 'loans', 'projection', 'scenarios', 'goals', 'timeline', 'market', 'apartments', 'housing', 'freedom', 'records', 'settings'])
 type Icon = ComponentType<{ size?: number; strokeWidth?: number; className?: string }>
 type Page = { id: string; title: string; icon: Icon; phase: number; description: string }
@@ -449,6 +450,7 @@ export default function App() {
           <section className="panel settings-panel"><h2>백업 및 복원</h2><p className="muted">기본 JSON 백업은 암호화되지 않습니다. 아래 암호화 백업도 선택할 수 있습니다. 실제 금융정보가 포함되며 데모 데이터는 포함하지 않습니다.</p><div className="button-row"><button className="button secondary" onClick={downloadBackup}><Download size={16} />실제 데이터 백업</button><button className="button secondary" onClick={() => fileRef.current?.click()}><Upload size={16} />백업 복원</button></div><input type="file" accept=".json,application/json" hidden ref={fileRef} aria-label="백업 파일" onChange={e => { void importFile(e.target.files?.[0]); e.target.value = '' }} /><p className="small-note">최종 변경: {new Date(state.updatedAt).toLocaleString('ko-KR')} · 형식 v4 · v1/v2/v3 복원 지원</p><Suspense fallback={<p>암호화 도구 불러오는 중…</p>}><EncryptedBackupPanel plaintext={serializeBackup(state)} onRestore={text => { const restored = parseBackup(text); setPendingRestore(restored); setConfirm('restore') }} /></Suspense></section>
           <section className="panel settings-panel brand-about"><span className="wordmark">AFTR.</span><h2>오늘의 선택이 만들어가는 미래의 나</h2><p className="muted">애프터(After). 소득, 지출, 대출, 부동산, 투자 및 미래 자산을 시뮬레이션하는 개인 재무 설계 플랫폼.</p><p className="small-note">See what comes next. · 오늘의 선택, 내일의 자산.</p></section>
           <section className="panel settings-panel"><h2>개인정보와 저장 방식</h2><ul className="privacy-list"><li>로그인 없이 이 브라우저의 로컬 저장소를 사용합니다.</li><li>실제 금융정보를 외부 서버로 전송하지 않습니다.</li><li>공유 기기에서는 다른 사용자가 데이터에 접근할 수 있습니다.</li><li>브라우저 데이터 삭제·시크릿 모드 종료 시 데이터가 사라질 수 있습니다.</li><li>공식 실거래 조회는 사용자가 요청할 때 공개 지역·계약 월만 로컬 프록시로 전송합니다. 서버 키는 브라우저에 저장하지 않습니다.</li></ul></section>
+          <Suspense fallback={null}><PropertyConnectionPanel /></Suspense>
           <section className="panel settings-panel danger-zone"><div><h2>모든 로컬 데이터 초기화</h2><p className="muted">정보, 기록, 화면 설정을 모두 삭제합니다. 먼저 백업을 권장합니다.</p></div><button className="button danger" onClick={() => setConfirm('reset')}>초기화</button></section>
         </div>}
 

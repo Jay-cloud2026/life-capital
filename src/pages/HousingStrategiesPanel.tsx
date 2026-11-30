@@ -4,6 +4,8 @@ import type { UserData } from '../domain/types'
 import type { SimulationData } from '../domain/simulation'
 import type { HousingStrategy, HousingTransaction } from '../domain/transactions'
 import type { Loan } from '../domain/wealth'
+import { officialSaleSource } from '../domain/propertyMarket'
+import { latestPrice } from '../engines/housing'
 import { currentOverrides, runProjection } from '../engines/projection'
 import { shiftMonth } from '../engines/salary'
 import { money } from '../lib/format'
@@ -68,6 +70,10 @@ export default function HousingStrategiesPanel({ user, onChange }: { user: UserD
     ...user.wealth.accounts.filter(a => a.kind === 'property' || a.kind === 'leaseDeposit').map(a => ({ id: a.id, name: a.name })),
     ...(strategy?.transactions.filter(t => t.kind === 'buy' || t.kind === 'leaseIn').map(t => ({ id: t.accountId, name: t.name })) ?? []),
   ].filter((a, i, all) => all.findIndex(x => x.id === a.id) === i)
+  const officialQuotes = housing.apartments.flatMap(apartment => {
+    const point = latestPrice({ ...apartment, prices: apartment.prices.filter(price => price.source === officialSaleSource) })
+    return point ? [{ apartment, point }] : []
+  })
   return <div className="finance-workspace">
     <section className="panel editor-panel"><div className="inline-heading"><div><h2>주거 전략 · 매수와 갈아타기</h2><p className="small-note">같은 출발 자산·기간으로 월세/전세·지금/나중 매수·단계별 매도 후 매수를 비교합니다. 실제 계정은 수정하지 않습니다.</p></div><button className="button primary" disabled={strategies.length >= 20} onClick={() => setStrategyDraft({ id: newId(), name: '' })}><Plus size={15} />주거 전략 추가</button></div>
       <SelectField label="미래 자산에 적용할 주거 전략" value={housing.activeStrategyId ?? ''} onChange={v => updateHousing({ activeStrategyId: v || null })}><option value="">적용 안 함 (거래 없는 기준)</option>{strategies.map(s => <option value={s.id} key={s.id}>{s.name}</option>)}</SelectField>
@@ -90,7 +96,21 @@ export default function HousingStrategiesPanel({ user, onChange }: { user: UserD
       <TextField label="주거 거래 이름" value={draft.name} onChange={name => setDraft({ ...draft, name })} />
       {(draft.kind === 'sell' || draft.kind === 'leaseOut') && <SelectField label="매도·반환 대상 자산" value={draft.accountId} onChange={accountId => setDraft({ ...draft, accountId })}><option value="">대상 선택</option>{availableProperties.map(a => <option value={a.id} key={a.id}>{a.name}</option>)}</SelectField>}
       <MoneyField label={draft.kind === 'buy' || draft.kind === 'leaseIn' ? '매수 가격·보증금' : '매도·반환 금액 (빈칸이면 거래월 평가액)'} value={draft.price} onChange={price => setDraft({ ...draft, price })} />
-    </div><AdvancedSettings label="거래 비용·현금 유지"><div className="form-grid">
+    </div>
+    {draft.kind === 'buy' && officialQuotes.length > 0 && <details className="advanced">
+      <summary>관심 아파트 실거래가 사용</summary>
+      <SelectField label="가져올 관심 아파트 실거래가" value="" onChange={id => {
+        const quote = officialQuotes.find(({ apartment }) => apartment.id === id)
+        if (!quote) return
+        const label = `${quote.apartment.name} ${quote.apartment.area}㎡`
+        setDraft({ ...draft, price: quote.point.price, name: draft.name || `${label.slice(0, 74)} (${quote.point.date} 실거래 기준)` })
+      }}>
+        <option value="">기준 실거래 선택</option>
+        {officialQuotes.map(({ apartment, point }) => <option key={apartment.id} value={apartment.id}>{apartment.name} · {apartment.area}㎡ · {point.date} · {fmt(point.price)}</option>)}
+      </SelectField>
+      <p className="small-note">선택한 과거 계약 금액을 이 가상 매수의 가정값으로 복사합니다. 저장 후 적용할 주거 전략을 선택하면 미래 자산에 반영됩니다.</p>
+    </details>}
+    <AdvancedSettings label="거래 비용·현금 유지"><div className="form-grid">
       <MoneyField label="주거 거래 비용 합계" value={draft.costs} onChange={v => setDraft({ ...draft, costs: v ?? 0 })} />
       {(draft.kind === 'sell' || draft.kind === 'leaseOut') && <MoneyField label="직접 입력 매도·반환 세금" value={draft.saleTax} onChange={v => setDraft({ ...draft, saleTax: v ?? 0 })} />}
       {draft.kind === 'buy' && <DecimalField label="매수 후 주택 연 가격상승률" min={-100} max={1000} value={draft.annualGrowthPercent} onChange={v => setDraft({ ...draft, annualGrowthPercent: v ?? 0 })} />}

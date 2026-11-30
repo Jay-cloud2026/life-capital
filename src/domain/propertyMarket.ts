@@ -1,4 +1,5 @@
 export type PropertyKind = 'trade' | 'rent'
+export const officialSaleSource = '국토교통부 아파트 매매 실거래가 상세 자료'
 
 export interface PropertyQuery {
   kind: PropertyKind
@@ -24,7 +25,6 @@ export interface PropertyPage extends PropertyQuery {
 }
 
 const dongtan = '능동 반송동 석우동 청계동 영천동 중동 신동 목동 산척동 장지동 송동 방교동 금곡동 여울동'.split(' ')
-const oldDongtan = '오산리 청계리 반송리 석우리 영천리 중리 신리 목리 산척리 장지리 송리 방교리 금곡리'.split(' ')
 
 export const propertyAreas = [
   { label: '동탄', region: '41597', neighborhoods: dongtan },
@@ -32,14 +32,6 @@ export const propertyAreas = [
   { label: '광교 · 용인 상현동', region: '41465', neighborhoods: ['상현동'] },
   { label: '판교', region: '41135', neighborhoods: ['판교동', '삼평동', '백현동', '운중동'] },
 ]
-
-export function areaSelection(label: string, month: string) {
-  const area = propertyAreas.find(item => item.label === label)
-  if (label === '동탄' && month < '202602') {
-    return { region: '41590', neighborhoods: [...dongtan.filter(name => name !== '여울동'), ...oldDongtan] }
-  }
-  return area
-}
 
 export function tradeGroup(row: OfficialTrade) {
   // Do not group identical names when a lot or legal neighborhood is missing.

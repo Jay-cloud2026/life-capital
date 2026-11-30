@@ -17,6 +17,7 @@ export default function ProjectionPage({ user, hidden, onChange }: {
   const result = useMemo(() => projectCurrent(user), [user])
   const annual = useMemo(() => annualProjection(result.rows), [result])
   const config = user.wealth.projection
+  const activeHousing = user.simulation.housing.strategies.find(strategy => strategy.id === user.simulation.housing.activeStrategyId)
   const last = result.rows.at(-1)
   const target = user.profile.targetAssets
   const reached = target === null ? null : result.rows.find(row => row.netWorth >= target)
@@ -35,6 +36,7 @@ export default function ProjectionPage({ user, hidden, onChange }: {
   }
   if (hidden) return <PrivacyCover />
   return <div className="finance-workspace">
+    {activeHousing && <p className="notice subtle">적용한 주거 전략: <strong>{activeHousing.name}</strong> · 가상 거래 {activeHousing.transactions.length}건</p>}
     <SettingsEditor title="미래의 계산 기준" startOpen={missingAssumptions} summary={<>
       <p>{config.startMonth} 시작 · {config.months}개월 · {config.cashFlowMode === 'profile' ? '기본 정보의 월평균 수입·생활비' : '등록한 급여·지출 항목'} 사용</p>
       <p>연 급여 상승률 {config.salaryGrowthPercent === null ? '미입력' : `${config.salaryGrowthPercent}%`} · {last ? `${last.month} 예상 순자산 ${fmt(last.netWorth)}` : '필수 가정을 입력하면 예상 순자산을 표시합니다.'}</p>
