@@ -27,9 +27,10 @@ export function calculateFlow(item: FlowItem, month: string, economy?: Projectio
   return { cash: (item.amount - item.costs - item.tax) * factor, expenseSaving: 0, hours: item.hours }
 }
 
-export function calculateCashFlow(finance: FinanceData, profile: Profile, month: string, economy?: ProjectionSettings, loanIds?: ReadonlySet<string>) {
+export function calculateCashFlow(finance: FinanceData, profile: Profile, month: string, economy?: ProjectionSettings, loanIds?: ReadonlySet<string>, propertyIds?: ReadonlySet<string>) {
   const salary = calculateSalary(finance.salary, profile, month)
-  const flows = finance.flows.map(item => ({ item, result: calculateFlow(item, month, economy) }))
+  const flows = finance.flows.filter(item => !item.linkedPropertyId || !propertyIds?.has(item.linkedPropertyId))
+    .map(item => ({ item, result: calculateFlow(item, month, economy) }))
   const extraIncome = flows.filter(f => f.item.kind === 'income').reduce((sum, f) => sum + f.result.cash, 0)
   const itemExpenses = -flows.filter(f => f.item.kind === 'expense' && !(f.item.linkedLoanId && loanIds?.has(f.item.linkedLoanId)))
     .reduce((sum, f) => sum + f.result.cash, 0)
@@ -46,10 +47,10 @@ export function calculateCashFlow(finance: FinanceData, profile: Profile, month:
   return { salary, extraIncome, expenses, income, surplus, replacement, actualIncome, actualExpenses, actualTransfers, actualCount: actual.length }
 }
 
-export function calculateYear(finance: FinanceData, profile: Profile, year: number, economy?: ProjectionSettings, loanIds?: ReadonlySet<string>) {
+export function calculateYear(finance: FinanceData, profile: Profile, year: number, economy?: ProjectionSettings, loanIds?: ReadonlySet<string>, propertyIds?: ReadonlySet<string>) {
   const months = Array.from({ length: 12 }, (_, i) => {
     const month = `${year}-${String(i + 1).padStart(2, '0')}`
-    return { month, ...calculateCashFlow(finance, profile, month, economy, loanIds) }
+    return { month, ...calculateCashFlow(finance, profile, month, economy, loanIds, propertyIds) }
   })
   return {
     months,

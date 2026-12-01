@@ -1,5 +1,6 @@
 import districtNames from '../data/propertyRegions.json'
 import neighborhoods from '../data/propertyNeighborhoods.json'
+import { normalizedName } from './propertyMarket'
 
 export const provinces = ['서울', '부산', '대구', '인천', '광주', '대전', '울산', '세종', '경기', '강원',
   '충북', '충남', '전북', '전남', '경북', '경남', '제주'] as const
@@ -18,7 +19,6 @@ export const districts = districtNames.map(([code, name]) => {
   return { code, name, province, label: parts.join(' ') || '세종시', neighborhoods: (neighborhoods as Record<string, string[]>)[code] ?? [] }
 })
 
-export const normalizedName = (value: string) => value.normalize('NFKC').toLowerCase().replace(/\s+/g, '')
 export function searchRegions(value: string) {
   const words = value.normalize('NFKC').toLowerCase().trim().split(/\s+/).filter(Boolean)
   if (!words.length) return []

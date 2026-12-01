@@ -7,8 +7,8 @@ const ScenarioChart = lazy(() => import('../components/ScenarioChart'))
 const monthLabel = (month: string) => `${month.slice(0, 4)}-${month.slice(4)}`
 const percent = (value: number) => `${value > 0 ? '+' : ''}${value.toFixed(1)}%`
 
-export default function PropertyDetails({ selected, tenure, pages, months, onSave }: {
-  selected: OfficialTrade; tenure: PropertyTenure; pages: PropertyPage[]; months: string[]; onSave: (rows: OfficialTrade[]) => void
+export default function PropertyDetails({ selected, tenure, pages, months, onSave, onOwn }: {
+  selected: OfficialTrade; tenure: PropertyTenure; pages: PropertyPage[]; months: string[]; onSave: (rows: OfficialTrade[]) => void; onOwn?: () => void
 }) {
   const group = tradeGroup(selected)
   const sales = pages.filter(page => page.kind === 'trade')
@@ -43,7 +43,10 @@ export default function PropertyDetails({ selected, tenure, pages, months, onSav
 
   return <div className="market-detail">
     <div className="inline-heading"><div><h2>{selected.name}</h2><p className="small-note">{selected.neighborhood} · {selected.area}㎡ · 취소 건 제외</p></div>
-      {tenure === 'trade' && rows.length > 0 && <button type="button" className="button secondary" onClick={() => onSave(sales.flatMap(page => page.rows).filter(matches))}>관심 아파트에 저장</button>}
+      {tenure === 'trade' && rows.length > 0 && <div className="button-row no-margin">
+        <button type="button" className="button secondary" onClick={() => onSave(sales.flatMap(page => page.rows).filter(matches))}>관심 아파트에 저장</button>
+        {onOwn && <button type="button" className="button secondary" onClick={onOwn}>보유 아파트로 등록</button>}
+      </div>}
     </div>
     {stats ? <>
       <dl className="market-stats">

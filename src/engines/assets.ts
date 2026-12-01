@@ -1,5 +1,6 @@
 import type { Profile } from '../domain/types'
 import type { AssetAccount, WealthData } from '../domain/wealth'
+import { managedProperties, tenantLiability } from './ownedProperty'
 
 export const unlocked = (account: AssetAccount, month: string) =>
   account.kind === 'pension'
@@ -28,6 +29,7 @@ export function accountsToProfile(profile: Profile, wealth: WealthData): Profile
     next.realEstate = wealth.accounts.filter(a => a.kind === 'property' || a.kind === 'leaseDeposit').reduce((sum, a) => sum + a.value, 0)
   }
   if (wealth.useLoans) next.debt = wealth.loans.reduce((sum, l) => sum + l.balance, 0)
+  if (wealth.useAccounts && next.debt !== null) next.debt += tenantLiability(managedProperties(wealth.accounts))
   return next
 }
 

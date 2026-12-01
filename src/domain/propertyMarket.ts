@@ -1,6 +1,7 @@
 export type PropertyKind = 'trade' | 'rent'
 export type PropertyTenure = 'trade' | 'jeonse' | 'monthly'
 export const officialSaleSource = '국토교통부 아파트 매매 실거래가 상세 자료'
+export const normalizedName = (value: string) => value.normalize('NFKC').toLowerCase().replace(/\s+/g, '')
 
 export interface PropertyQuery {
   kind: PropertyKind

@@ -1,10 +1,11 @@
 import type { Loan } from './wealth'
+import type { PropertyUse } from './ownedProperty'
 
 /** Ordered within a month. These are virtual transactions, never actual account edits. */
 export interface HousingTransaction {
   id: string
   month: string
-  kind: 'buy' | 'sell' | 'leaseIn' | 'leaseOut'
+  kind: 'buy' | 'sell' | 'leaseIn' | 'leaseOut' | 'changeUse'
   accountId: string
   name: string
   price: number | null
@@ -21,6 +22,7 @@ export interface HousingTransaction {
   replacesExpenseId?: string | null
   monthlyHousingCost: number
   annualHousingCostGrowthPercent: number
+  propertyUse?: PropertyUse
 }
 export interface HousingStrategy {
   id: string

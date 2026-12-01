@@ -7,6 +7,7 @@ import { createLoanState, loanDue, settleLoan } from './loan'
 import { additionalWorkHours, calculateWork, monthIndex, shiftMonth } from './salary'
 import { growthBetween, ratesForYear } from './economy'
 import { applyHousingTransactions, moveCash as cashMove, type TransactionContext } from './transactions'
+import { managedProperties, managedPropertyIds, operatingAmounts, tenantLiability } from './ownedProperty'
 
 export interface ProjectionOverrides {
   incomeDelta?: number
@@ -65,6 +66,11 @@ export interface ProjectionRow {
   housingCosts: number
   depositTransfer: number
   loanFees: number
+  propertyRent: number
+  propertyOperatingCosts: number
+  tenantDeposits: number
+  propertySales: { accountId: string; proceeds: number }[]
+  propertyPositions: { accountId: string; value: number; balance: number; deposit: number; saleProceeds: number; rent: number; costs: number }[]
 }
 export interface ProjectionResult {
   rows: ProjectionRow[]
@@ -82,6 +88,9 @@ export function runProjection(user: Pick<UserData, 'wealth' | 'profile' | 'finan
   if (!wealth.useAccounts) errors.push('자산 및 투자에서 계정 기반 자산을 선택하세요. 기존 요약 자산은 자동으로 더하지 않습니다.')
   if (!wealth.accounts.some(a => a.kind === 'cash')) errors.push('0원이라도 현금·입출금 계정이 하나 필요합니다.')
   if (!wealth.useLoans && profile.debt !== 0) errors.push('보유 부채가 있거나 미입력입니다. 대출 상세 계산을 켜고 상환 조건을 등록하거나, 부채가 없으면 기본 정보에 0원을 입력하세요.')
+  if (!wealth.useLoans && wealth.accounts.some(a => a.ownedProperty?.loanIds.some(id => wealth.loans.some(loan => loan.id === id && loan.balance > 0)))) {
+    errors.push('보유 부동산의 연결 대출을 반영하려면 대출 상세 계산을 켜세요.')
+  }
   if (allocation) {
     if ((allocation.monthly.saving > 0 || allocation.bonus.saving > 0) && !wealth.accounts.some(account => account.kind === 'deposit' && account.id === allocation.depositId)) errors.push('저축을 배분할 예적금 계정을 선택하세요.')
     if ((allocation.monthly.investment > 0 || allocation.bonus.investment > 0) && !wealth.accounts.some(account => account.kind === 'investment' && account.id === allocation.investmentId)) errors.push('투자를 배분할 투자 계정을 선택하세요.')
@@ -93,17 +102,23 @@ export function runProjection(user: Pick<UserData, 'wealth' | 'profile' | 'finan
   }
   let loans = wealth.useLoans ? structuredClone(wealth.loans) : []
   const linkedLoans = new Set(loans.map(loan => loan.id))
+  const linkedProperties = managedPropertyIds(wealth)
   if (loans.some(l => l.balance > 0 && l.firstPaymentMonth < config.startMonth)) errors.push('대출 첫 상환월이 시뮬레이션 시작월보다 이전입니다. 시작 월 기준 잔액과 첫 상환월을 맞춰 주세요.')
   const result: ProjectionResult = { rows: [], opening: null, errors, failure: null }
   if (errors.length) return result
   let accounts = wealth.accounts.map(a => ({ ...a }))
   let states = loans.map(createLoanState)
   const opening = summarizeAccounts(accounts, config.startMonth)
-  const debt = states.reduce((sum, s) => sum + s.balance, 0)
+  const debt = states.reduce((sum, s) => sum + s.balance, 0) + tenantLiability(managedProperties(accounts))
   result.opening = { assets: opening.total, cash: opening.cash, debt, netWorth: opening.total - debt }
   let cumulativeGain = 0
   let residence: ResidenceCost | null = null
-  let propertyLoans: Record<string, string[]> = {}
+  let propertyLoans = new Map(accounts.flatMap(a =>
+    a.ownedProperty ? [[a.id, a.ownedProperty.loanIds.filter(id => linkedLoans.has(id))]] : []))
+  let propertyUses = new Map(accounts.flatMap(a => a.ownedProperty ? [[a.id, {
+    occupancy: a.ownedProperty.occupancy, monthlyRent: a.ownedProperty.monthlyRent, tenantDeposit: a.ownedProperty.tenantDeposit,
+    leaseEndMonth: a.ownedProperty.leaseEndMonth, rentFrom: config.startMonth,
+  }]] as const : []))
   let promotionFactor = 1
   const promotionFactors = new Map<string, number>()
   for (const change of config.salaryChanges ?? []) {
@@ -157,7 +172,7 @@ export function runProjection(user: Pick<UserData, 'wealth' | 'profile' | 'finan
         workTypes: futureFinance.salary.workTypes.map(t => ({ ...t, hourlyBase: 0 })),
       }
     }
-    const cf = calculateCashFlow(futureFinance, futureProfile, month, config, linkedLoans)
+    const cf = calculateCashFlow(futureFinance, futureProfile, month, config, linkedLoans, linkedProperties)
     let income = config.cashFlowMode === 'finance' ? cf.income : futureProfile.monthlyTakeHome
     let expenses = config.cashFlowMode === 'finance' ? cf.expenses : futureProfile.monthlyExpenses
     if (retired) {
@@ -214,18 +229,41 @@ export function runProjection(user: Pick<UserData, 'wealth' | 'profile' | 'finan
     const context: TransactionContext = {
       accounts: nextAccounts, loans: [...loans], states: states.map(s => ({ ...s })),
       residence: residence ? { ...residence } : null,
-      propertyLoans: structuredClone(propertyLoans),
+      propertyLoans: new Map(propertyLoans),
+      propertyUses: new Map(propertyUses),
       rateDelta,
       variableRate: rates.variableLoan,
     }
     const trades = applyHousingTransactions(context, overrides.transactions ?? [], month)
     if (trades.error) { result.errors.push(`${month}: ${trades.error}`); break }
     if (trades.shortfall > 0) { result.failure = { month, shortfall: trades.shortfall, reason: 'cash' }; break }
+    let depositsReturned = 0
+    for (const [id, use] of context.propertyUses) {
+      if (!use.leaseEndMonth || month < use.leaseEndMonth) continue
+      depositsReturned += use.tenantDeposit
+      context.propertyUses.set(id, { occupancy: 'vacant', monthlyRent: 0, tenantDeposit: 0, leaseEndMonth: null, rentFrom: month })
+    }
+    let propertyRent = 0
+    let propertyOperatingCosts = 0
+    const operations = new Map<string, { rent: number; costs: number }>()
+    for (const account of nextAccounts) {
+      const use = context.propertyUses.get(account.id)
+      if (!use) continue
+      const amounts = operatingAmounts({ monthlyRent: use.monthlyRent, annualHoldingTax: account.ownedProperty?.annualHoldingTax ?? 0,
+        monthlyMaintenance: account.ownedProperty?.monthlyMaintenance ?? 0 }, month, config, use.rentFrom)
+      propertyRent += amounts.rent
+      propertyOperatingCosts += amounts.costs
+      operations.set(account.id, amounts)
+    }
+    // Add only the incremental cash movement after the transactions. Tenant deposits are separate from income.
+    cashMove(nextAccounts, Math.max(0, income + propertyRent) - Math.max(0, income))
+    income += propertyRent
+    expenses += propertyOperatingCosts
     if (context.residence) {
       const r = context.residence
       const factor = growthBetween(r.startMonth, month, year => ratesForYear(config, year).rent ?? r.annualGrowthPercent)
       const linked = config.cashFlowMode === 'finance' && finance.expenseMode === 'items' && !retired && !overrides.monthlyCashFlows
-        ? finance.flows.find(flow => flow.id === r.replacesExpenseId && flow.kind === 'expense' && !flow.linkedLoanId) : undefined
+        ? finance.flows.find(flow => flow.id === r.replacesExpenseId && flow.kind === 'expense' && !flow.linkedLoanId && !flow.linkedPropertyId) : undefined
       const replacement = r.replacesExpenseId ? linked ? -calculateFlow(linked, month, config).cash : 0 : r.replacement * factor
       expenses = Math.max(0, expenses - replacement) + r.cost * factor
     }
@@ -234,32 +272,33 @@ export function runProjection(user: Pick<UserData, 'wealth' | 'profile' | 'finan
     let liquidationFees = 0
     const negativeIncome = Math.max(0, -income)
     let availableCash = summarizeAccounts(nextAccounts, month).cash - negativeIncome
-    if (retired && availableCash < expenses + mandatory && retired.liquidationFeePercent < 100) {
+    const requiredCash = expenses + mandatory + depositsReturned
+    if (retired && availableCash < requiredCash && retired.liquidationFeePercent < 100) {
       const feeRate = retired.liquidationFeePercent / 100
       for (const a of nextAccounts) {
         if (a.kind === 'cash' || a.kind === 'property' || a.kind === 'leaseDeposit' || !a.liquid || !unlocked(a, month)) continue
-        const deficit = Math.max(0, expenses + mandatory - availableCash)
+        const deficit = Math.max(0, requiredCash - availableCash)
         const sold = Math.min(a.value, deficit / (1 - feeRate))
         const fee = sold * feeRate
         if (a.principal !== null && a.value > 0) a.principal *= 1 - sold / a.value
         a.value -= sold
         cashMove(nextAccounts, sold - fee)
         availableCash += sold - fee; liquidationFees += fee
-        if (availableCash + 1e-6 >= expenses + mandatory) break
+        if (availableCash + 1e-6 >= requiredCash) break
       }
     }
-    if (availableCash + 1e-6 < expenses + mandatory) {
-      result.failure = { month, shortfall: expenses + mandatory - availableCash, reason: 'cash' }
+    if (availableCash + 1e-6 < requiredCash) {
+      result.failure = { month, shortfall: requiredCash - availableCash, reason: 'cash' }
       break
     }
-    cashMove(nextAccounts, -negativeIncome - expenses - mandatory)
-    let wallet = availableCash - expenses - mandatory
+    cashMove(nextAccounts, -negativeIncome - requiredCash)
+    let wallet = availableCash - requiredCash
     let loanFees = trades.loanFees
     let principalPaid = trades.principal
     let interest = trades.interest
     // Only this month's available surplus is distributed; opening balances fund the reserve.
     const allocatable = allocation
-      ? Math.max(0, Math.min(wallet - config.cashReserve!, income + distributions - expenses - mandatory - (trades.costs ?? 0)))
+      ? Math.max(0, Math.min(wallet - config.cashReserve!, income + distributions - requiredCash - (trades.costs ?? 0)))
       : 0
     const bonusCash = config.cashFlowMode === 'finance' && !overrides.monthlyCashFlows ? cf.salary.addedBonusNet ?? 0 : 0
     const bonusBudget = Math.min(allocatable, bonusCash)
@@ -296,7 +335,18 @@ export function runProjection(user: Pick<UserData, 'wealth' | 'profile' | 'finan
       unfundedContributions += target - contribution
     }
     const totals = summarizeAccounts(nextAccounts, month)
-    const closingDebt = nextStates.reduce((sum, s) => sum + s.balance, 0)
+    const tenantDeposits = tenantLiability(context.propertyUses.values())
+    const closingDebt = nextStates.reduce((sum, s) => sum + s.balance, 0) + tenantDeposits
+    const propertyPositions = nextAccounts.flatMap(account => {
+      if (!account.ownedProperty) return []
+      const associated = context.propertyLoans.get(account.id) ?? []
+      const balance = context.loans.reduce((sum, loan, index) => sum + (associated.includes(loan.id) ? nextStates[index].balance : 0), 0)
+      const fees = context.loans.reduce((sum, loan, index) => sum + (associated.includes(loan.id) ? nextStates[index].balance * loan.prepaymentFeePercent / 100 : 0), 0)
+      const deposit = context.propertyUses.get(account.id)?.tenantDeposit ?? 0
+      return [{ accountId: account.id, value: account.value, balance, deposit,
+        ...(operations.get(account.id) ?? { rent: 0, costs: 0 }),
+        saleProceeds: account.value - balance - deposit - fees - account.ownedProperty.saleTax - account.ownedProperty.saleCosts }]
+    })
     const netWorth = totals.total - closingDebt
     const realNetWorth = netWorth / priceIndex
     if (![totals.total, closingDebt, netWorth, realNetWorth].every(v => Number.isFinite(v) && Math.abs(v) <= 1e15)) {
@@ -316,11 +366,12 @@ export function runProjection(user: Pick<UserData, 'wealth' | 'profile' | 'finan
       realIncome: income / priceIndex,
       liquidAssets: totals.liquid, housingEquity: totals.housingEquity,
       housingCosts: trades.costs,
-      depositTransfer: trades.depositTransfer ?? 0,
+      depositTransfer: (trades.depositTransfer ?? 0) + depositsReturned,
       loanFees,
+      propertyRent, propertyOperatingCosts, tenantDeposits, propertySales: trades.propertySales ?? [], propertyPositions,
     })
     accounts = nextAccounts; states = nextStates; loans = context.loans
-    residence = context.residence; propertyLoans = context.propertyLoans
+    residence = context.residence; propertyLoans = context.propertyLoans; propertyUses = context.propertyUses
   }
   return result
 }

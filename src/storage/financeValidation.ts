@@ -114,6 +114,7 @@ export function parseFinance(value: unknown): FinanceData {
       ...(i.startDate === undefined ? {} : { startDate: date(i.startDate) }),
       ...(i.endDate === undefined ? {} : { endDate: i.endDate === null ? null : date(i.endDate) }),
       ...(i.linkedLoanId === undefined ? {} : { linkedLoanId: i.linkedLoanId === null ? null : text(i.linkedLoanId) }),
+      ...(i.linkedPropertyId === undefined ? {} : { linkedPropertyId: i.linkedPropertyId === null ? null : text(i.linkedPropertyId) }),
     })),
     cashRecords: list(f.cashRecords, 5000, r => ({
       id: text(r.id), date: date(r.date), kind: option(r.kind, ['income', 'expense']), category: text(r.category),

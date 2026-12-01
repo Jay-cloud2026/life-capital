@@ -14,7 +14,7 @@ export function priceAt(apartment: Apartment, month: string, rate: number | null
 export function loanCapital(payment: number, rate: number, months: number) {
   return Math.max(0, payment) / annuityPayment(1, rate, months)
 }
-export function housingBudget(s: HousingSettings, equity: number, monthlyIncome: number, monthlyExpenses: number, price: number) {
+export function housingBudget(s: HousingSettings, equity: number, monthlyIncome: number, monthlyExpenses: number, price: number, netSaleProceeds = 0) {
   const required = [s.annualIncome, s.ltv, s.dsr, s.dti, s.annualExistingService, s.annualExistingMortgageService, s.annualOtherDebtInterest, s.annualRate, s.stressRateAdd, s.acquisitionPercent, s.brokerPercent, s.fixedCosts, s.reserve, s.liquidationCostPercent]
   if (required.some(v => v === null) || !validDate(s.ruleAsOf) || !s.ruleSource.trim()) return null
   const annualDsrCapacity = Math.max(0, s.annualIncome! * s.dsr! / 100 - s.annualExistingService!)
@@ -25,16 +25,17 @@ export function housingBudget(s: HousingSettings, equity: number, monthlyIncome:
     loanCapital(Math.max(0, monthlyIncome - monthlyExpenses - s.annualExistingService! / 12), s.annualRate!, s.months),
   )
   const liquidatedEquity = equity * (1 - s.liquidationCostPercent! / 100)
-  const netEquity = liquidatedEquity - s.reserve! - s.fixedCosts!
+  const available = liquidatedEquity + netSaleProceeds
+  const netEquity = available - s.reserve! - s.fixedCosts!
   const costs = (s.acquisitionPercent! + s.brokerPercent!) / 100
   const ltv = s.ltv! / 100
   const ltvPriceLimit = 1 + costs - ltv > 0 ? Math.max(0, netEquity) / (1 + costs - ltv) : Infinity
   const sustainable = monthlyIncome - monthlyExpenses - s.annualExistingService! / 12 >= 0
   const budget = netEquity < 0 || !sustainable ? 0 : Math.max(0, Math.min(ltvPriceLimit, (netEquity + limit) / (1 + costs)))
-  const loanNeeded = Math.max(0, price * (1 + costs) + s.fixedCosts! + s.reserve! - liquidatedEquity)
+  const loanNeeded = Math.max(0, price * (1 + costs) + s.fixedCosts! + s.reserve! - available)
   const loanLimit = Math.min(price * ltv, limit)
   const monthlyPayment = annuityPayment(loanNeeded, s.annualRate!, s.months)
-  const necessaryCash = Math.max(0, price * (1 + costs) + s.fixedCosts! + s.reserve! - loanLimit)
+  const necessaryCash = Math.max(0, price * (1 + costs) + s.fixedCosts! + s.reserve! - loanLimit - netSaleProceeds)
   const cashRetention = 1 - s.liquidationCostPercent! / 100
   return {
     budget, loanNeeded, loanLimit, monthlyPayment,
@@ -42,7 +43,7 @@ export function housingBudget(s: HousingSettings, equity: number, monthlyIncome:
     transactionCosts: price * costs + s.fixedCosts!,
     requiredEquity: necessaryCash === 0 ? 0 : cashRetention > 0 ? necessaryCash / cashRetention : null,
     liquidationCost: equity - liquidatedEquity,
-    remainingEmergency: liquidatedEquity + loanNeeded - price * (1 + costs) - s.fixedCosts!,
+    remainingEmergency: available + loanNeeded - price * (1 + costs) - s.fixedCosts!,
     monthlySurplus: monthlyIncome - monthlyExpenses - s.annualExistingService! / 12 - monthlyPayment,
   }
 }

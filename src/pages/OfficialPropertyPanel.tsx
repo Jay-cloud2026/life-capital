@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { MapPin, Search } from 'lucide-react'
 import { SelectField, TextField, thisMonth } from '../components/FinanceFields'
-import { completePropertyMonth, contractMonths, nextPropertyQuery, propertyAreas, tenureMatches, tradeGroup } from '../domain/propertyMarket'
+import { completePropertyMonth, contractMonths, nextPropertyQuery, normalizedName, propertyAreas, tenureMatches, tradeGroup } from '../domain/propertyMarket'
 import type { OfficialTrade, PropertyKind, PropertyQuery, PropertyTenure } from '../domain/propertyMarket'
-import { districts, normalizedName, provinces, searchRegions } from '../domain/propertyRegions'
+import { districts, provinces, searchRegions } from '../domain/propertyRegions'
 import { money } from '../lib/format'
 import { cachePropertyPage, configuredPropertyEndpoint, fetchPropertyPage, PropertyApiError, queryKey, readPropertyCache } from '../lib/propertyApi'
 import PropertyDetails from './PropertyDetails'
+import { estimateOwnedPrice } from '../engines/ownedProperty'
+import type { MarketEstimate, OwnedPropertySeed, PropertyLocation } from '../domain/ownedProperty'
 import './property-market.css'
 
 const periods = [[1, '1개월'], [3, '3개월'], [6, '6개월'], [12, '1년']] as const
@@ -42,11 +44,17 @@ function restoreView(): MarketView {
   } catch { return fallback }
 }
 
-export default function OfficialPropertyPanel({ onSave }: {
-  onSave: (rows: OfficialTrade[], address: string) => boolean
+export default function OfficialPropertyPanel({ onSave, onOwn, valuationFor, onValuation }: {
+  onSave?: (rows: OfficialTrade[], address: string) => boolean
+  onOwn?: (seed: OwnedPropertySeed) => void
+  valuationFor?: { location: PropertyLocation; area: number }
+  onValuation?: (estimate: MarketEstimate) => void
 }) {
   const endpoint = configuredPropertyEndpoint()
-  const [view, setView] = useState(restoreView)
+  const [view, setView] = useState(() => valuationFor ? {
+    region: valuationFor.location.region, neighborhood: valuationFor.location.neighborhood, quick: '',
+    tenure: 'trade' as const, end: monthLabel(contractMonths(thisMonth(), 2)[1]), period: 3,
+  } : restoreView())
   const district = districts.find(item => item.code === view.region)!
   const [province, setProvince] = useState(district.province)
   const [location, setLocation] = useState('')
@@ -98,7 +106,9 @@ export default function OfficialPropertyPanel({ onSave }: {
 
   async function load(refresh = false) {
     if (!endpoint || loader.current || !monthKeys.length || view.end > thisMonth()) return
-    try { sessionStorage.setItem('aftr:property-view:v1', JSON.stringify(view)) } catch { /* Optional browser preference. */ }
+    if (!valuationFor) {
+      try { sessionStorage.setItem('aftr:property-view:v1', JSON.stringify(view)) } catch { /* Optional browser preference. */ }
+    }
     const controller = new AbortController()
     loader.current = controller
     setBusy(true)
@@ -144,6 +154,27 @@ export default function OfficialPropertyPanel({ onSave }: {
 
   const range = monthKeys.length ? `${monthLabel(monthKeys.at(-1)!)}${monthKeys.length > 1 ? ` ~ ${monthLabel(monthKeys[0])}` : ''}` : ''
   const regionLabel = view.quick || [district.province, district.label].join(' ')
+  if (valuationFor) {
+    const estimate = estimateOwnedPrice(valuationFor.location, valuationFor.area, districtPages, monthKeys)
+    return <div className="market-workspace">
+      <p>{valuationFor.location.name} · {valuationFor.area}㎡</p>
+      <fieldset className="market-controls" disabled={busy}>
+        <SelectField label="비교 계약 기간" value={String(view.period)} onChange={period => edit({ period: Number(period) })}>{periods.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</SelectField>
+        <TextField label="비교 기준 계약 월" type="month" value={view.end} onChange={end => { if (/^\d{4}-(0[1-9]|1[0-2])$/.test(end) && end <= thisMonth()) edit({ end }) }} />
+        <div className="button-row"><button type="button" className="button primary" disabled={!endpoint || !missing} onClick={() => void load()}>{loadedMonths ? '누락 거래 더 불러오기' : '실거래 조회'}</button>
+          <button type="button" className="button secondary" disabled={!endpoint || !marketPages.length} onClick={() => void load(true)}>최근 자료 갱신</button></div>
+      </fieldset>
+      {busy && <button type="button" className="button secondary" onClick={() => loader.current?.abort()}>불러오기 중지</button>}
+      {failure && <p className="notice" role="alert">{failure}</p>}
+      {!endpoint && <p className="notice">공식 실거래 조회를 사용할 수 없습니다. 현재 시세를 직접 입력할 수 있습니다.</p>}
+      <p className="small-note">{range} · 전체 조회 {completedMonths}/{monthKeys.length}개월</p>
+      {estimate ? <>
+        <p className="input-summary">추정 시세 <strong>{money(estimate.price)}</strong></p>
+        <p className="small-note">{estimate.method === 'exact' ? '동일 전용면적 거래 중앙값' : '유사 면적(±5%)의 ㎡당 가격 중앙값을 해당 면적으로 환산'} · {estimate.samples}건 · 최근 계약 {estimate.latestTrade}{estimate.partial && ' · 일부 거래만 포함'}</p>
+        <button type="button" className="button primary" onClick={() => onValuation?.(estimate)}>이 추정 시세 적용</button>
+      </> : <p className="small-note">같은 단지의 유효 매매 자료가 필요합니다. 비교 기간을 늘리거나 직접 시세를 입력하세요.</p>}
+    </div>
+  }
   return <section className="market-workspace" aria-label="아파트 실거래 탐색">
     <div className="panel editor-panel market-search">
       <div className="market-intro"><span className="eyebrow">APARTMENT MARKET</span><h2>어디의 아파트가 궁금하세요?</h2>
@@ -209,10 +240,14 @@ export default function OfficialPropertyPanel({ onSave }: {
           <TextField label="층 (정확히 일치)" required={false} value={floor} onChange={value => { setFloor(value); setShown(resultCount) }} />
         </div></details>
       </div>
-      {selected && <PropertyDetails selected={selected} tenure={view.tenure} pages={districtPages} months={monthKeys} onSave={rows => {
-        setSaved(onSave(rows, `${district.name} ${selected.neighborhood} ${selected.lot}`)
-          ? '관심 아파트에 저장했습니다. 주택 구매 시뮬레이션에서 이 가격을 사용할 수 있습니다.' : '관심 아파트를 저장하지 못했습니다.')
-      }} />}
+       {selected && <PropertyDetails selected={selected} tenure={view.tenure} pages={districtPages} months={monthKeys} onSave={rows => {
+         setSaved(onSave?.(rows, `${district.name} ${selected.neighborhood} ${selected.lot}`)
+           ? '관심 아파트에 저장했습니다. 주택 구매 시뮬레이션에서 이 가격을 사용할 수 있습니다.' : '관심 아파트를 저장하지 못했습니다.')
+       }} onOwn={onOwn ? () => {
+         const location = { region: view.region, neighborhood: selected.neighborhood, lot: selected.lot, name: selected.name }
+         onOwn({ location, address: `${district.name} ${selected.neighborhood} ${selected.lot}`, area: selected.area,
+           estimate: estimateOwnedPrice(location, selected.area, districtPages, monthKeys) })
+       } : undefined} />}
       {saved && <p className="small-note" role="status">{saved}</p>}
       {filtered.length > 0 && <ul className="market-transactions">{filtered.slice(0, shown).map((row, index) => {
         const key = tradeGroup(row)

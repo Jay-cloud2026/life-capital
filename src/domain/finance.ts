@@ -98,6 +98,7 @@ export interface FlowItem {
   startDate?: string
   endDate?: string | null
   linkedLoanId?: string | null
+  linkedPropertyId?: string | null
 }
 
 export interface CashRecord {

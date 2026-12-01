@@ -14,6 +14,8 @@ import { calculateOverview } from './engines/overview'
 import { calculateCashFlow, calculateYear } from './engines/cashflow'
 import { accountsToProfile } from './engines/assets'
 import { projectCurrent } from './engines/projection'
+import { managedPropertyIds, portfolioOperating } from './engines/ownedProperty'
+import type { OwnedPropertySeed } from './domain/ownedProperty'
 import { money } from './lib/format'
 import { STORAGE_KEY, LEGACY_STORAGE_KEY, PREVIOUS_STORAGE_KEY, WEALTH_STORAGE_KEY, loadState, parseBackup, saveState, serializeBackup } from './storage/store'
 import { parseFinance } from './storage/financeValidation'
@@ -36,7 +38,8 @@ const RealEstatePage = lazy(() => import('./pages/RealEstatePage'))
 const AnalysisPage = lazy(() => import('./pages/AnalysisPage'))
 const EncryptedBackupPanel = lazy(() => import('./components/EncryptedBackupPanel'))
 const PropertyConnectionPanel = lazy(() => import('./pages/PropertyConnectionPanel'))
-const implementedPages = new Set(['home', 'salary', 'cashflow', 'assets', 'loans', 'projection', 'scenarios', 'goals', 'timeline', 'market', 'apartments', 'housing', 'freedom', 'records', 'settings'])
+const OwnedPropertiesPage = lazy(() => import('./pages/OwnedPropertiesPage'))
+const implementedPages = new Set(['home', 'salary', 'cashflow', 'assets', 'loans', 'projection', 'scenarios', 'goals', 'timeline', 'market', 'apartments', 'owned', 'housing', 'freedom', 'records', 'settings'])
 type Icon = ComponentType<{ size?: number; strokeWidth?: number; className?: string }>
 type Page = { id: string; title: string; icon: Icon; phase: number; description: string }
 const groups: { title: string; pages: Page[] }[] = [
@@ -52,6 +55,7 @@ const groups: { title: string; pages: Page[] }[] = [
   { title: 'REAL ESTATE', pages: [
     { id: 'market', title: '부동산 시장', icon: BarChart3, phase: 5, description: '지역과 계약 월별로 아파트 실거래를 확인하고, 관심 단지의 가격을 재무 계획에 반영합니다.' },
     { id: 'apartments', title: '관심 아파트', icon: Building2, phase: 5, description: '단지와 전용면적별 실거래를 구분해 관심 아파트를 관리합니다.' },
+    { id: 'owned', title: '보유 부동산', icon: Building2, phase: 5, description: '실제 보유 부동산의 평가액, 대출과 임대 현금흐름을 관리합니다.' },
     { id: 'housing', title: '주택 구매 시뮬레이션', icon: Landmark, phase: 5, description: '가용 자기자본, 대출 한도, 거래 비용, 상환 능력을 함께 계산합니다.' },
   ] },
   { title: 'SIMULATION', pages: [
@@ -95,6 +99,7 @@ export default function App() {
   const [demo, setDemo] = useState(false)
   const [demoData, setDemoData] = useState(createDemoData)
   const [pageId, setPageId] = useState('home')
+  const [ownedSeed, setOwnedSeed] = useState<OwnedPropertySeed | null>(null)
   const [mobileOpen, setMobileOpen] = useState(false)
   const [desktopOpen, setDesktopOpen] = useState(false)
   const [editing, setEditing] = useState(false)
@@ -119,13 +124,22 @@ export default function App() {
   }
   const p = user.profile
   const balanceProfile = accountsToProfile(p, user.wealth)
-  const cashFlow = calculateCashFlow(user.finance, p, localMonth(), user.wealth.projection,
-    new Set(user.wealth.useLoans ? user.wealth.loans.map(loan => loan.id) : []))
-  const yearFlow = calculateYear(user.finance, p, new Date().getFullYear())
-  const overviewProfile = user.finance.enabled ? { ...balanceProfile, monthlyTakeHome: cashFlow.income, monthlyExpenses: cashFlow.expenses } : balanceProfile
+  const activeLoanIds = new Set(user.wealth.useLoans ? user.wealth.loans.map(loan => loan.id) : [])
+  const propertyIds = managedPropertyIds(user.wealth)
+  const cashFlow = calculateCashFlow(user.finance, p, localMonth(), user.wealth.projection, activeLoanIds, propertyIds)
+  const yearFlow = calculateYear(user.finance, p, new Date().getFullYear(), user.wealth.projection, activeLoanIds, propertyIds)
+  const propertyOperating = portfolioOperating(user.wealth, localMonth())
+  const yearProperty = yearFlow.months.map(item => portfolioOperating(user.wealth, item.month))
+  const yearRent = yearProperty.reduce((total, item) => total + item.rent, 0)
+  const yearCosts = yearProperty.reduce((total, item) => total + item.costs, 0)
+  const income = user.finance.enabled ? cashFlow.income : balanceProfile.monthlyTakeHome
+  const expenses = user.finance.enabled ? cashFlow.expenses : balanceProfile.monthlyExpenses
+  const overviewProfile = { ...balanceProfile, monthlyTakeHome: income === null ? null : income + propertyOperating.rent,
+    monthlyExpenses: expenses === null ? null : expenses + propertyOperating.costs }
   const summary = {
     ...calculateOverview(overviewProfile, user.records),
-    ...(user.finance.enabled ? { annualTakeHome: yearFlow.income, annualSurplus: yearFlow.surplus } : {}),
+    ...(user.finance.enabled ? { annualTakeHome: yearFlow.income === null ? null : yearFlow.income + yearRent,
+      annualSurplus: yearFlow.surplus === null ? null : yearFlow.surplus + yearRent - yearCosts } : {}),
     ...(user.wealth.useAccounts ? {
       emergencyMonths: overviewProfile.monthlyExpenses !== null && overviewProfile.monthlyExpenses > 0
         ? user.wealth.accounts.filter(a => a.kind === 'cash').reduce((sum, a) => sum + a.value, 0) / overviewProfile.monthlyExpenses : null,
@@ -225,7 +239,7 @@ export default function App() {
     }
   }, [mobileOpen])
 
-  function navigate(id: string) { setPageId(id); setMobileOpen(false); setDesktopOpen(false); window.scrollTo({ top: 0 }) }
+  function navigate(id: string) { setPageId(id); setOwnedSeed(null); setMobileOpen(false); setDesktopOpen(false); window.scrollTo({ top: 0 }) }
   function edit() {
     if (privacy) { setToast('정보 가리기를 해제한 뒤 수정할 수 있습니다.'); return }
     setEditing(true)
@@ -443,12 +457,15 @@ export default function App() {
           {pageId === 'salary' ? <SalaryPage key={demo ? 'demo' : 'real'} finance={user.finance} profile={p} hidden={privacy} onChange={setFinance} onEditProfile={edit} onGrowthSettings={() => navigate('projection')} /> : <CashFlowPage key={demo ? 'demo' : 'real'} user={user} hidden={privacy} onChange={setFinance} onEditProfile={edit} />}
         </Suspense>}
         {['assets', 'loans', 'projection'].includes(pageId) && <Suspense fallback={<BrandLoading />}>
-          {pageId === 'assets' ? <AssetsPage key={demo ? 'demo' : 'real'} wealth={user.wealth} profile={p} hidden={privacy} onChange={setWealth} /> : pageId === 'loans' ? <LoansPage key={demo ? 'demo' : 'real'} wealth={user.wealth} hidden={privacy} onChange={setWealth} /> : <ProjectionPage key={demo ? 'demo' : 'real'} user={user} hidden={privacy} onChange={setWealth} />}
+          {pageId === 'assets' ? <AssetsPage key={demo ? 'demo' : 'real'} wealth={user.wealth} profile={p} hidden={privacy} onChange={setWealth} onOwned={() => navigate('owned')} /> : pageId === 'loans' ? <LoansPage key={demo ? 'demo' : 'real'} wealth={user.wealth} hidden={privacy} onChange={setWealth} /> : <ProjectionPage key={demo ? 'demo' : 'real'} user={user} hidden={privacy} onChange={setWealth} />}
         </Suspense>}
         {['scenarios', 'goals', 'timeline'].includes(pageId) && <Suspense fallback={<BrandLoading />}>
           {pageId === 'scenarios' ? <ScenariosPage key={demo ? 'demo' : 'real'} user={user} hidden={privacy} onChange={setSimulation} /> : pageId === 'goals' ? <GoalsPage key={demo ? 'demo' : 'real'} user={user} hidden={privacy} onChange={setSimulation} onHousing={() => navigate('housing')} /> : <TimelinePage key={demo ? 'demo' : 'real'} user={user} hidden={privacy} onChange={setSimulation} />}
         </Suspense>}
-        {['market', 'apartments', 'housing'].includes(pageId) && <Suspense fallback={<BrandLoading />}><RealEstatePage key={demo ? 'demo' : 'real'} mode={pageId as 'market' | 'apartments' | 'housing'} user={user} hidden={privacy} onChange={setSimulation} /></Suspense>}
+        {['market', 'apartments', 'housing'].includes(pageId) && <Suspense fallback={<BrandLoading />}><RealEstatePage key={demo ? 'demo' : 'real'} mode={pageId as 'market' | 'apartments' | 'housing'} user={user} hidden={privacy} onChange={setSimulation} onOwn={seed => { navigate('owned'); setOwnedSeed(seed) }} /></Suspense>}
+        {pageId === 'owned' && <Suspense fallback={<BrandLoading />}><OwnedPropertiesPage key={demo ? 'demo' : 'real'} wealth={user.wealth}
+          hidden={privacy} initialSeed={ownedSeed} onChange={setWealth} onSearch={() => navigate('market')} onHousing={() => navigate('housing')}
+          onAssets={() => navigate('assets')} /></Suspense>}
         {pageId === 'freedom' && <Suspense fallback={<BrandLoading />}><AnalysisPage key={demo ? 'demo' : 'real'} user={user} hidden={privacy} onChange={setSimulation} /></Suspense>}
         {pageId === 'records' && <section className="panel records-panel">
           <div className="panel-heading"><div><h2>월별 자산 기록</h2><p>{demo ? '가상의 예시 기록입니다.' : '사용자가 확인한 실제 총자산과 부채를 기록합니다.'} 기존 월의 기록은 덮어쓰지 않습니다.</p></div><button className="button primary" onClick={openRecord}><Plus size={16} />기록 추가</button></div>

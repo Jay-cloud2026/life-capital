@@ -1,5 +1,6 @@
 import { economyFields, type EconomyRates, type WealthData } from '../domain/wealth'
-import { validMonth } from './financeValidation'
+import { validDate, validMonth } from './financeValidation'
+import { sameOwnedUnit, shareOf, type OwnedProperty, type PropertyUse } from '../domain/ownedProperty'
 
 function obj(raw: unknown): Record<string, unknown> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('자산·대출 설정 구조가 올바르지 않습니다.')
@@ -32,6 +33,50 @@ function month(raw: unknown): string {
   if (!validMonth(value)) throw new Error('자산·대출의 기준 월을 확인하세요.')
   return value
 }
+function date(raw: unknown) {
+  const value = text(raw, 10)
+  if (!validDate(value)) throw new Error('부동산 기준일을 확인하세요.')
+  return value
+}
+function timestamp(raw: unknown) {
+  const value = text(raw, 40)
+  if (!Number.isFinite(Date.parse(value))) throw new Error('시세 갱신일을 확인하세요.')
+  return value
+}
+export function parsePropertyUse(raw: unknown): PropertyUse {
+  const p = obj(raw)
+  const occupancy = choice(p.occupancy, ['owner', 'jeonse', 'monthly', 'vacant'] as const)
+  const tenantDeposit = number(p.tenantDeposit, 0, 1e14, true)
+  const monthlyRent = number(p.monthlyRent, 0, 1e14, true)
+  const leaseEndMonth = p.leaseEndMonth === null ? null : month(p.leaseEndMonth)
+  if ((occupancy === 'owner' || occupancy === 'vacant') && (tenantDeposit || monthlyRent || leaseEndMonth) || occupancy === 'jeonse' && monthlyRent) {
+    throw new Error('거주 형태와 임차 보증금·월세가 일치해야 합니다.')
+  }
+  return { occupancy, tenantDeposit, monthlyRent, leaseEndMonth }
+}
+function parseOwnedProperty(raw: unknown): OwnedProperty {
+  const p = obj(raw)
+  const market = p.market === null ? null : obj(p.market)
+  const estimate = p.estimate === null ? null : obj(p.estimate)
+  if (market && (!/^\d{5}$/.test(String(market.region)) || !market.name || !market.neighborhood || !market.lot)) throw new Error('실거래 단지 정보를 확인하세요.')
+  if (!Array.isArray(p.loanIds) || p.loanIds.length > 100 || new Set(p.loanIds).size !== p.loanIds.length) throw new Error('부동산 연결 대출을 확인하세요.')
+  return {
+    address: text(p.address, 200), unitLabel: text(p.unitLabel),
+    market: market && { region: text(market.region, 5), neighborhood: text(market.neighborhood), lot: text(market.lot), name: text(market.name) },
+    area: number(p.area, 0.01, 500), sharePercent: number(p.sharePercent, 0.0001, 100),
+    purchasePrice: number(p.purchasePrice, 0, 1e14, true), acquiredOn: date(p.acquiredOn),
+    currentPrice: number(p.currentPrice, 0, 1e14, true), priceUpdatedAt: timestamp(p.priceUpdatedAt),
+    estimate: estimate && {
+      price: number(estimate.price, 1, 1e14, true), latestTrade: date(estimate.latestTrade), updatedAt: timestamp(estimate.updatedAt),
+      samples: number(estimate.samples, 1, 10000, true), method: choice(estimate.method, ['exact', 'similar'] as const),
+      partial: bool(estimate.partial),
+    },
+    acquisitionTax: number(p.acquisitionTax, 0, 1e14, true), acquisitionBrokerage: number(p.acquisitionBrokerage, 0, 1e14, true),
+    annualHoldingTax: number(p.annualHoldingTax, 0, 1e14, true), monthlyMaintenance: number(p.monthlyMaintenance, 0, 1e14, true),
+    saleTax: number(p.saleTax, 0, 1e14, true), saleCosts: number(p.saleCosts, 0, 1e14, true),
+    ...parsePropertyUse(p), loanIds: p.loanIds.map(id => text(id)),
+  }
+}
 function list<T>(raw: unknown, max: number, parse: (item: Record<string, unknown>) => T): T[] {
   if (!Array.isArray(raw) || raw.length > max) throw new Error('자산·대출 항목 개수 제한을 초과했습니다.')
   const ids = new Set<string>()
@@ -61,6 +106,7 @@ export function parseWealth(raw: unknown): WealthData {
       distributionMode: choice(a.distributionMode, ['cash', 'reinvest']),
       liquid: bool(a.liquid), availableFrom: a.availableFrom === null ? null : month(a.availableFrom),
       housingEligible: bool(a.housingEligible),
+      ...(a.ownedProperty === undefined ? {} : { ownedProperty: parseOwnedProperty(a.ownedProperty) }),
     })),
     loans: list(w.loans, 100, l => ({
       id: text(l.id), name: text(l.name), kind: text(l.kind),
@@ -94,10 +140,28 @@ export function parseWealth(raw: unknown): WealthData {
   }
   const economyYears = result.projection.economyYears ?? []
   if (new Set(economyYears.map(y => y.year)).size !== economyYears.length) throw new Error('경제 가정은 연도별로 하나만 등록할 수 있습니다.')
+  const linked = new Set<string>()
+  const knownLoans = new Set(result.loans.map(loan => loan.id))
   for (const account of result.accounts) {
     if (account.kind === 'cash' && (!account.liquid || account.availableFrom !== null || account.monthlyContribution !== 0)) {
       throw new Error('현금 계정은 즉시 사용 가능해야 하며 추가 납입은 다른 계정으로 설정합니다.')
     }
+    const property = account.ownedProperty
+    if (!property) continue
+    if (account.kind !== 'property') throw new Error('보유 부동산은 부동산 자산 계정에만 연결할 수 있습니다.')
+    for (const id of property.loanIds) {
+      if (!knownLoans.has(id)) throw new Error('부동산에 연결된 대출이 있습니다. 먼저 부동산 관리에서 연결을 해제하세요.')
+      if (linked.has(id)) throw new Error('하나의 대출은 한 부동산에만 연결할 수 있습니다.')
+      linked.add(id)
+    }
+    account.value = shareOf(property.currentPrice, property.sharePercent)
+    account.principal = shareOf(property.purchasePrice, property.sharePercent) + property.acquisitionTax + property.acquisitionBrokerage
+    account.monthlyContribution = account.annualDistributionPercent = account.distributionTaxPercent = account.annualFeePercent = 0
+    account.liquid = account.housingEligible = false
+  }
+  const holdings = result.accounts.flatMap(account => account.ownedProperty ? [{ ...account.ownedProperty, name: account.name }] : [])
+  if (holdings.some((property, index) => holdings.slice(0, index).some(other => sameOwnedUnit(property, other)))) {
+    throw new Error('같은 보유 부동산이 중복 등록됐습니다. 호별 구분 이름을 확인하세요.')
   }
   for (const loan of result.loans) {
     if (loan.graceMonths >= loan.remainingMonths) throw new Error('거치기간은 남은 대출기간보다 짧아야 합니다.')

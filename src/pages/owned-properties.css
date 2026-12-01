@@ -1,0 +1,29 @@
+.owned-cards {
+  display: grid;
+  gap: 16px;
+  margin-top: 16px;
+}
+
+.owned-card {
+  min-width: 0;
+  padding: clamp(12px, 2.5vw, 24px);
+  border: 1px solid var(--line);
+}
+
+.owned-card h3 {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.owned-breakdown > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
+  padding-block: 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.owned-breakdown dd {
+  margin: 0;
+  text-align: right;
+}

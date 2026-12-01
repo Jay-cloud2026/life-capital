@@ -12,10 +12,15 @@ export function projectHousehold(primary: UserData, partner: UserData) {
   const a = projectCurrent(primary); const b = projectCurrent(partner)
   errors.push(...a.errors.map(e => `본인: ${e}`), ...b.errors.map(e => `배우자: ${e}`))
   const rows = a.rows.slice(0, Math.min(a.rows.length, b.rows.length)).map((left, i) => {
-    const row = { ...left, age: null }
+    const right = b.rows[i]
+    const row = {
+      ...left, age: null,
+      propertyPositions: [...left.propertyPositions, ...right.propertyPositions.map(item => ({ ...item, accountId: `partner:${item.accountId}` }))],
+      propertySales: [...left.propertySales, ...right.propertySales.map(item => ({ ...item, accountId: `partner:${item.accountId}` }))],
+    }
     for (const key of Object.keys(left) as (keyof ProjectionRow)[]) {
-      if (key === 'month' || key === 'age') continue
-      row[key] = left[key] + b.rows[i][key]
+      if (key === 'month' || key === 'age' || key === 'propertyPositions' || key === 'propertySales') continue
+      row[key] = left[key] + right[key]
     }
     return row
   })
@@ -63,16 +68,29 @@ export function projectPooledHousehold(primary: UserData, partner: UserData, opt
     const role = i === 0 ? 'primary:' : 'partner:'
     for (const a of user.wealth.accounts) {
       const ratio = (options.accountShares[role + a.id] ?? 100) / 100
-      merged.wealth.accounts.push({ ...a, id: prefix + a.id, name: `${i === 0 ? '본인' : '배우자'} · ${a.name}`, value: a.value * ratio, principal: a.principal === null ? null : a.principal * ratio, monthlyContribution: a.monthlyContribution * ratio })
+      const p = a.ownedProperty
+      merged.wealth.accounts.push({ ...a, id: prefix + a.id, name: `${i === 0 ? '본인' : '배우자'} · ${a.name}`, value: a.value * ratio,
+        principal: a.principal === null ? null : a.principal * ratio, monthlyContribution: a.monthlyContribution * ratio,
+        ...(p ? { ownedProperty: { ...p, sharePercent: p.sharePercent * ratio,
+          tenantDeposit: p.tenantDeposit * ratio, monthlyRent: p.monthlyRent * ratio,
+          annualHoldingTax: p.annualHoldingTax * ratio, monthlyMaintenance: p.monthlyMaintenance * ratio,
+          saleTax: p.saleTax * ratio, saleCosts: p.saleCosts * ratio,
+          loanIds: p.loanIds.map(id => prefix + id),
+        } } : {}),
+      })
     }
     if (user.wealth.useLoans) for (const l of user.wealth.loans) merged.wealth.loans.push(loanScaled(l, prefix, (options.loanShares[role + l.id] ?? 100) / 100))
-    return (currentOverrides(user).transactions ?? []).map(t => ({
-      ...structuredClone(t), id: prefix + t.id, accountId: prefix + t.accountId,
-      fundingAccountIds: t.fundingAccountIds.map(id => prefix + id), closeLoanIds: t.closeLoanIds.map(id => prefix + id),
-      newLoan: t.newLoan ? loanScaled(t.newLoan, prefix, 1) : null,
-      // Member residence expenses were already captured in flows above.
-      primaryResidence: false,
-    }))
+    return (currentOverrides(user).transactions ?? []).map(t => {
+      const ratio = (options.accountShares[role + t.accountId] ?? 100) / 100
+      return {
+        ...structuredClone(t), id: prefix + t.id, accountId: prefix + t.accountId,
+        fundingAccountIds: t.fundingAccountIds.map(id => prefix + id), closeLoanIds: t.closeLoanIds.map(id => prefix + id),
+        newLoan: t.newLoan ? loanScaled(t.newLoan, prefix, 1) : null,
+        ...(t.propertyUse ? { propertyUse: { ...t.propertyUse, tenantDeposit: t.propertyUse.tenantDeposit * ratio, monthlyRent: t.propertyUse.monthlyRent * ratio } } : {}),
+        // Member residence expenses were already captured in flows above.
+        primaryResidence: false,
+      }
+    })
   })
   // A sale of a partial interest cannot use a full-price sale instruction.
   for (const [user, role] of [[primary, 'primary:'], [partner, 'partner:']] as const) {
@@ -81,6 +99,10 @@ export function projectPooledHousehold(primary: UserData, partner: UserData, opt
   const transactions = options.partnerTransactionsFirst ? [...trades[1], ...trades[0]] : [...trades[0], ...trades[1]]
   return runProjection(merged, {
     transactions,
-    monthlyCashFlows: flows[0].rows.map((r, i) => ({ income: r.income + flows[1].rows[i].income, expenses: Math.max(0, r.expenses + flows[1].rows[i].expenses - options.duplicateMonthlyExpense) })),
+    monthlyCashFlows: flows[0].rows.map((left, i) => {
+      const right = flows[1].rows[i]
+      return { income: left.income + right.income - left.propertyRent - right.propertyRent,
+        expenses: Math.max(0, left.expenses + right.expenses - left.propertyOperatingCosts - right.propertyOperatingCosts - options.duplicateMonthlyExpense) }
+    }),
   })
 }

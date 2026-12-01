@@ -1,6 +1,6 @@
 import type { HousingStrategy, HousingTransaction } from '../domain/transactions'
 import { createWealth } from '../domain/wealth'
-import { parseWealth } from './wealthValidation'
+import { parsePropertyUse, parseWealth } from './wealthValidation'
 import { validMonth } from './financeValidation'
 
 function obj(raw: unknown): Record<string, unknown> {
@@ -29,10 +29,12 @@ export function parseTransactions(raw: unknown): HousingTransaction[] {
     const id = text(t.id); const month = text(t.month); const accountId = text(t.accountId)
     if (!id || seen.has(id) || !accountId || !validMonth(month)) throw new Error('주택 거래 ID·월·대상 계정을 확인하세요.')
     seen.add(id)
-    if (!['buy', 'sell', 'leaseIn', 'leaseOut'].includes(String(t.kind))) throw new Error('지원하지 않는 주택 거래입니다.')
+    if (!['buy', 'sell', 'leaseIn', 'leaseOut', 'changeUse'].includes(String(t.kind))) throw new Error('지원하지 않는 주택 거래입니다.')
     if (typeof t.primaryResidence !== 'boolean') throw new Error('실거주 여부를 확인하세요.')
     const price = t.price === null ? null : number(t.price)
     if ((t.kind === 'buy' || t.kind === 'leaseIn') && price === null) throw new Error('매수 가격/보증금을 입력하세요.')
+    const propertyUse = t.propertyUse === undefined ? undefined : parsePropertyUse(t.propertyUse)
+    if (t.kind === 'changeUse' && (!propertyUse || propertyUse.leaseEndMonth && propertyUse.leaseEndMonth <= month)) throw new Error('임대 전환 조건과 종료 월을 확인하세요.')
     return {
       id, month, accountId, kind: t.kind as HousingTransaction['kind'], name: text(t.name),
       price, costs: number(t.costs), saleTax: number(t.saleTax),
@@ -44,6 +46,7 @@ export function parseTransactions(raw: unknown): HousingTransaction[] {
       ...(t.replacesExpenseId === undefined ? {} : { replacesExpenseId: t.replacesExpenseId === null ? null : text(t.replacesExpenseId) }),
       monthlyHousingCost: number(t.monthlyHousingCost),
       annualHousingCostGrowthPercent: number(t.annualHousingCostGrowthPercent, -99, 100, false),
+      ...(propertyUse === undefined ? {} : { propertyUse }),
     }
   })
 }

@@ -14,6 +14,7 @@ export interface AssetAccount {
   liquid: boolean
   availableFrom: string | null
   housingEligible: boolean
+  ownedProperty?: OwnedProperty
 }
 
 export interface Loan {
@@ -83,3 +84,4 @@ export const assetLabels: Record<AssetKind, string> = {
   cash: '현금·입출금', deposit: '예적금', investment: '주식·ETF·금융투자',
   pension: '연금·IRP·퇴직연금', property: '부동산', leaseDeposit: '임차 보증금', other: '기타 자산',
 }
+import type { OwnedProperty } from './ownedProperty'
