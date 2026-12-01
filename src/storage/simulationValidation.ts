@@ -55,7 +55,9 @@ export function parseEvent(r: Record<string, unknown>): LifeEvent {
 }
 function parseBase(raw: unknown): SimulationBase {
   const b = obj(raw)
-  return { profile: parseProfile(b.profile), finance: parseFinance(b.finance), wealth: parseWealth(b.wealth), events: list(b.events, 500, parseEvent), transactions: b.transactions === undefined ? [] : parseTransactions(b.transactions) }
+  if (b.liveSources !== undefined && typeof b.liveSources !== 'boolean') throw new Error('비교 기준의 집계 방식을 확인하세요.')
+  return { profile: parseProfile(b.profile), finance: parseFinance(b.finance), wealth: parseWealth(b.wealth), events: list(b.events, 500, parseEvent),
+    transactions: b.transactions === undefined ? [] : parseTransactions(b.transactions), liveSources: b.liveSources as boolean | undefined }
 }
 function parseScenario(r: Record<string, unknown>): Scenario {
   const a = obj(r.adjustments)

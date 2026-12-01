@@ -1,4 +1,10 @@
 export type AssetKind = 'cash' | 'deposit' | 'investment' | 'pension' | 'property' | 'leaseDeposit' | 'other'
+export const assetBuckets = ['cash', 'investments', 'pension', 'realEstate'] as const
+export type AssetBucket = typeof assetBuckets[number]
+export const assetBucket: Record<AssetKind, AssetBucket> = {
+  cash: 'cash', deposit: 'cash', investment: 'investments', other: 'investments',
+  pension: 'pension', property: 'realEstate', leaseDeposit: 'realEstate',
+}
 export interface AssetAccount {
   id: string
   name: string
@@ -64,6 +70,7 @@ export interface ProjectionSettings {
 export interface WealthData {
   useAccounts: boolean
   useLoans: boolean
+  recordedAssetBuckets?: AssetBucket[]
   accounts: AssetAccount[]
   loans: Loan[]
   projection: ProjectionSettings

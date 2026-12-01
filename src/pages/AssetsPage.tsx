@@ -3,6 +3,7 @@ import { ArrowDown, ArrowUp, ArrowRightLeft, Plus, Trash2 } from 'lucide-react'
 import { assetLabels, type AssetAccount, type AssetKind, type WealthData } from '../domain/wealth'
 import type { Profile } from '../domain/types'
 import { summarizeAccounts, transferBetweenAccounts } from '../engines/assets'
+import { resolveBalances } from '../engines/financialLedger'
 import { money } from '../lib/format'
 import { Modal } from '../components/Modal'
 import { AdvancedSettings } from '../components/SettingsEditor'
@@ -24,6 +25,7 @@ export default function AssetsPage({ wealth, profile, hidden, onChange, onOwned 
   const [error, setError] = useState('')
   const [copying, setCopying] = useState(false)
   const totals = summarizeAccounts(wealth.accounts, thisMonth())
+  const { totalAssets, assetMissing } = resolveBalances(profile, wealth)
   const fmt = (n: number | null) => money(n, hidden)
   const canCopy = [profile.cash, profile.investments, profile.pension, profile.realEstate].every(v => v !== null) && !wealth.accounts.length
   function changeOrder(index: number, direction: number) {
@@ -50,8 +52,13 @@ export default function AssetsPage({ wealth, profile, hidden, onChange, onOwned 
   if (hidden) return <PrivacyCover />
   return <div className="finance-workspace">
     <div className="finance-controls"><div><span className="eyebrow">ASSETS, NOT JUST NUMBERS</span><p className="muted small-note">평가액, 납입, 수익과 실제로 쓸 수 있는 돈을 구분합니다.</p></div><div className="button-row no-margin"><button className="button secondary" onClick={() => { setError(''); setTransfer({ from: wealth.accounts[0]?.id ?? '', to: wealth.accounts[1]?.id ?? '', amount: null }) }} disabled={wealth.accounts.length < 2}><ArrowRightLeft size={15} />계정 간 이체</button><button className="button primary" onClick={() => setDraft(initialAccount())}><Plus size={15} />자산 계정 추가</button></div></div>
-    <div className="finance-results"><FinanceMetric label="등록 계정 총자산" value={totals.total} hidden={hidden} /><FinanceMetric label="즉시 인출 가능한 유동자산" value={totals.liquid} hidden={hidden} note="유동성 선택 + 인출 가능 월 충족" /><FinanceMetric label="주택용 가용 금융 자기자본" value={totals.housingEquity} hidden={hidden} note="연금·부동산 제외 · 대출·거래비용 전" /><FinanceMetric label="입력된 투자 원금 합계" value={totals.principal} hidden={hidden} note="하나라도 원금 미입력 시 계산하지 않음" /></div>
-    <section className="panel editor-panel"><h2>현재 자산 집계 기준</h2><CheckField label="등록한 자산 계정으로 홈·미래 자산 계산 (기본 정보 요약을 대체)" checked={wealth.useAccounts} onChange={useAccounts => onChange({ ...wealth, useAccounts })} /><p className="small-note">계정 목록에 전체 자산이 등록되어 있는지 확인하세요. 기존 요약과 계정 금액을 더하지 않습니다. 과거 실제 기록은 바뀌지 않습니다.</p>{canCopy && <button className="button secondary" onClick={() => setCopying(true)}>기본 정보의 자산 요약 가져오기</button>}</section>
+    <div className="finance-results"><FinanceMetric label="총자산" value={totalAssets} hidden={hidden} note={assetMissing ? '입력한 금액만 합산' : '홈과 같은 금액'} /><FinanceMetric label="지금 꺼내 쓸 수 있는 돈" value={totals.liquid} hidden={hidden} note="등록 계정의 인출 조건 반영" /><FinanceMetric label="집을 살 때 사용할 수 있는 돈" value={totals.housingEquity} hidden={hidden} note="연금·부동산 제외 · 대출·거래비용 전" /><FinanceMetric label="입력된 투자 원금 합계" value={totals.principal} hidden={hidden} note="하나라도 원금 미입력 시 계산하지 않음" /></div>
+    <section className="panel editor-panel"><h2>현재 자산 집계 기준</h2><p className="small-note">등록한 계정은 홈과 미래 자산에 자동 반영됩니다. 현금·예적금, 투자, 연금, 부동산·보증금은 분류별로 기존 요약과 상세 계정 중 하나만 사용합니다.</p>
+      <AdvancedSettings label="기존 요약 사용 범위"><CheckField label="등록한 자산 계정으로 홈·미래 자산 계산 (기본 정보 요약을 대체)" checked={wealth.useAccounts} onChange={useAccounts => onChange({ ...wealth, useAccounts })} />
+        <p className="small-note">선택하면 상세 계정이 없는 분류의 요약도 제외합니다. 기존 요약과 과거 기록은 삭제하지 않습니다.</p>
+        {canCopy && <button className="button secondary" onClick={() => setCopying(true)}>기본 정보의 자산 요약 가져오기</button>}
+      </AdvancedSettings>
+    </section>
     <section className="panel editor-panel"><div className="inline-heading"><div><h2>나의 자산 계정</h2><p className="small-note">월 납입은 현금에서 이체합니다. 현금이 부족하면 목록 위 계정부터 배분하며 미납입 금액을 표시합니다.</p></div><button className="button secondary" onClick={onOwned}>보유 부동산 관리</button></div>
       {wealth.accounts.length ? <div className="table-scroll"><table><thead><tr><th>계정 / 종류</th><th>현재 평가액</th><th>월 납입</th><th>연 가격 수익률</th><th>설정 / 납입 순서</th></tr></thead><tbody>{wealth.accounts.map((a, index) => <tr key={a.id}><td>{a.name}<small className="cell-detail">{assetLabels[a.kind]} · {a.liquid ? '유동성 선택' : '비유동'}{a.availableFrom ? ` · ${a.availableFrom} 이후` : ''}</small></td><td>{fmt(a.value)}</td><td>{fmt(a.monthlyContribution)}</td><td>{a.annualReturnPercent}%</td><td>{a.ownedProperty ? <button className="text-button" onClick={onOwned}>보유 정보</button> : <><button className="text-button" onClick={() => setDraft({ ...a })}>수정</button><button className="icon-button" aria-label={`${a.name} 우선순위 올리기`} disabled={index === 0} onClick={() => changeOrder(index, -1)}><ArrowUp size={13} /></button><button className="icon-button" aria-label={`${a.name} 우선순위 내리기`} disabled={index === wealth.accounts.length - 1} onClick={() => changeOrder(index, 1)}><ArrowDown size={13} /></button><button className="icon-button" aria-label={`${a.name} 자산 삭제`} onClick={() => setRemoving(a.id)}><Trash2 size={14} /></button></>}</td></tr>)}</tbody></table></div> : <p className="empty-copy">등록된 자산이 없습니다. 보유한 계정부터 추가하세요.</p>}
     </section>

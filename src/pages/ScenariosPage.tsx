@@ -2,7 +2,7 @@ import { lazy, Suspense, useMemo, useState } from 'react'
 import { Copy, Plus, Save, Trash2 } from 'lucide-react'
 import type { UserData } from '../domain/types'
 import { emptyAdjustments, type PredictionSnapshot, type Scenario, type SimulationData } from '../domain/simulation'
-import { captureBase, createSnapshot, projectScenario } from '../engines/scenario'
+import { applyCurrentFinances, captureBase, createSnapshot, projectScenario } from '../engines/scenario'
 import { projectCurrent } from '../engines/projection'
 import { money } from '../lib/format'
 import { Modal } from '../components/Modal'
@@ -19,11 +19,13 @@ export default function ScenariosPage({ user, hidden, onChange }: { user: UserDa
   const [snapshot, setSnapshot] = useState<PredictionSnapshot | null>(null)
   const [horizon, setHorizon] = useState<number | null>(null)
   const [timelineId, setTimelineId] = useState('baseline')
+  const [useLatest, setUseLatest] = useState(false)
+  const comparisonBase = useMemo(() => sim.base && useLatest ? applyCurrentFinances(sim.base, user) : sim.base, [sim.base, useLatest, user])
   const months = horizon ?? sim.base?.wealth.projection.months
   const baseline = useMemo(() => ({ id: 'baseline', name: '기준 시나리오', adjustments: emptyAdjustments() }), [])
-  const comparisons = useMemo(() => sim.base ? [baseline, ...sim.scenarios].map(scenario => ({ scenario, result: projectScenario(sim.base!, scenario, months) })) : [], [sim.base, sim.scenarios, baseline, months])
+  const comparisons = useMemo(() => comparisonBase ? [baseline, ...sim.scenarios].map(scenario => ({ scenario, result: projectScenario(comparisonBase, scenario, months) })) : [], [comparisonBase, sim.scenarios, baseline, months])
   const current = useMemo(() => projectCurrent(user), [user])
-  const draftResult = useMemo(() => draft && sim.base && !overAllocated(draft.adjustments.allocation) ? projectScenario(sim.base, draft, months) : null, [draft, sim.base, months])
+  const draftResult = useMemo(() => draft && comparisonBase && !overAllocated(draft.adjustments.allocation) ? projectScenario(comparisonBase, draft, months) : null, [draft, comparisonBase, months])
   const fmt = (value: number | null) => money(value, hidden)
   const baseResult = comparisons[0]?.result
   const baseComplete = baseResult?.rows.length === months && !baseResult?.failure && !baseResult?.errors.length
@@ -47,15 +49,18 @@ export default function ScenariosPage({ user, hidden, onChange }: { user: UserDa
     {!sim.base && <section className="panel editor-panel"><div className="inline-heading"><div><h2>같은 출발점에서, 다른 선택</h2><p className="small-note">현재 급여·자산·대출을 복사해 비교합니다. 전략을 바꿔도 실제 데이터는 그대로 유지됩니다.</p></div><button className="button secondary" disabled={current.errors.length > 0} onClick={setBase}>현재 정보를 비교 기준으로 고정</button></div>
       {current.errors.map(error => <p key={error} className="small-note">{error}</p>)}
     </section>}
-    {sim.base && <>
+    {sim.base && comparisonBase && <>
       <section className="panel editor-panel"><div className="inline-heading"><div><h2>시나리오 비교</h2><p className="small-note">같은 출발 자산과 기간을 사용하는 가상 예측입니다. 도중에 중단된 전략의 기간말 금액은 비워 둡니다.</p></div><div className="button-row no-margin"><button className="button secondary" disabled={sim.snapshots.length >= 10} onClick={() => {
-        const base = sim.base!
+        const base = comparisonBase
         const selectedBase = { ...base, wealth: { ...base.wealth, projection: { ...base.wealth.projection, months: months ?? base.wealth.projection.months } } }
         onChange({ ...sim, snapshots: [...sim.snapshots, createSnapshot(newId(), `비교 저장본 ${sim.snapshots.length + 1}`, selectedBase, sim.scenarios)] })
       }}><Save size={15} />예측 스냅샷 저장</button><button className="button primary" disabled={sim.scenarios.length >= 20} onClick={() => setDraft({ id: newId(), name: '', adjustments: emptyAdjustments() })}><Plus size={15} />시나리오 추가</button></div></div>
         <div className="page-tabs" aria-label="비교 기간">{([[null, `기준 ${sim.base.wealth.projection.months}개월`], [60, '5년'], [120, '10년'], [240, '20년']] as const).map(([value, label]) =>
           <button key={label} className={horizon === value ? 'selected' : ''} aria-pressed={horizon === value} onClick={() => setHorizon(value)}>{label}</button>)}</div>
-        <p className="small-note">{sim.base.wealth.projection.startMonth} 출발 · {months}개월 비교 · 저장된 전략 {sim.scenarios.length}개</p>
+        <div className="segmented" aria-label="비교에 사용할 재무정보"><button aria-pressed={!useLatest} className={!useLatest ? 'selected' : ''} onClick={() => setUseLatest(false)}>저장 당시 정보</button>
+          <button aria-pressed={useLatest} className={useLatest ? 'selected' : ''} onClick={() => setUseLatest(true)}>최신 재무정보로 다시 계산</button></div>
+        <p className="small-note">{sim.base.wealth.projection.startMonth} 출발 · {months}개월 비교 · 저장된 전략 {sim.scenarios.length}개
+          {useLatest && ' · 최신 잔액과 급여·지출만 적용했습니다. 저장한 경제 가정과 이벤트·전략은 그대로입니다.'}</p>
         {comparisons.some(c => c.result.rows.length) && <div className="projection-chart"><Suspense fallback={<div className="chart-loading">비교 차트 불러오는 중…</div>}><ScenarioChart series={comparisons.map(c => ({ id: c.scenario.id, name: c.scenario.name, rows: c.result.rows }))} /></Suspense></div>}
         <div className="table-scroll"><table><thead><tr><th>시나리오</th><th>기간말 순자산</th><th>실질 구매력</th><th>기간말 부채</th><th>월말 현금흐름</th><th>누적 대출이자</th><th>계산 상태</th><th>관리</th></tr></thead><tbody>{comparisons.map(({ scenario, result }) => {
           const complete = result.rows.length === months && !result.failure && !result.errors.length
@@ -80,7 +85,7 @@ export default function ScenariosPage({ user, hidden, onChange }: { user: UserDa
       </section>
       <section className="panel editor-panel"><h2>예측 당시의 저장본</h2><p className="small-note">최대 10개. 계산 기준·시나리오·최종 요약을 저장하며 현재 설정을 바꿔도 기존 저장본은 덮어쓰지 않습니다.</p>{sim.snapshots.length ? <div className="snapshot-list">{sim.snapshots.map(p => <div key={p.id}><button className="text-button" onClick={() => setSnapshot(p)}>{p.name}</button><span>{new Date(p.createdAt).toLocaleString('ko-KR')} · 엔진 {p.engineVersion}</span><button className="icon-button" aria-label={`${p.name} 저장본 삭제`} onClick={() => setConfirm({ kind: 'snapshot', id: p.id })}><Trash2 size={14} /></button></div>)}</div> : <p className="empty-copy">저장된 예측이 없습니다.</p>}</section>
     </>}
-    {draft && sim.base && <Modal title="가상 시나리오 설정" onClose={() => setDraft(null)} wide><form onSubmit={e => { e.preventDefault(); saveDraft() }}><div className="form-body">
+    {draft && comparisonBase && <Modal title="가상 시나리오 설정" onClose={() => setDraft(null)} wide><form onSubmit={e => { e.preventDefault(); saveDraft() }}><div className="form-body">
       <TextField label="시나리오 이름" value={draft.name} onChange={name => setDraft({ ...draft, name })} />
       <div className="form-grid">
         <SignedMoneyField label="월 순수입 변화" value={draft.adjustments.incomeDelta} onChange={incomeDelta => setDraft({ ...draft, adjustments: { ...draft.adjustments, incomeDelta } })} />
@@ -88,12 +93,12 @@ export default function ScenariosPage({ user, hidden, onChange }: { user: UserDa
         <DecimalField label="금융투자·연금 가격수익률 변화" unit="%p" min={-100} value={draft.adjustments.investmentReturnDelta} onChange={v => setDraft({ ...draft, adjustments: { ...draft.adjustments, investmentReturnDelta: v ?? 0 } })} />
       </div>
       <p className="input-summary" aria-live="polite">동일 기간말 예상 순자산 <strong>{draftResult && draftResult.rows.length === months && !draftResult.failure && !draftResult.errors.length ? fmt(draftResult.rows.at(-1)?.netWorth ?? null) : '입력 또는 중단 조건 확인'}</strong></p>
-      <StrategySettings value={draft.adjustments} base={sim.base} user={user} onChange={patch => setDraft({ ...draft, adjustments: { ...draft.adjustments, ...patch } })} />
+      <StrategySettings value={draft.adjustments} base={comparisonBase} user={user} onChange={patch => setDraft({ ...draft, adjustments: { ...draft.adjustments, ...patch } })} />
       <AdvancedSettings label="추가 근무·대출 상환"><div className="form-grid">
         <DecimalField label="매월 추가 근무시간" unit="시간" max={744} value={draft.adjustments.additionalWorkHours} onChange={v => setDraft({ ...draft, adjustments: { ...draft.adjustments, additionalWorkHours: v ?? 0 } })} />
-        <SelectField label="추가 근무 유형" value={draft.adjustments.workTypeId ?? ''} onChange={v => setDraft({ ...draft, adjustments: { ...draft.adjustments, workTypeId: v || null } })}><option value="">선택 안 함</option>{sim.base.finance.salary.workTypes.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}</SelectField>
+         <SelectField label="추가 근무 유형" value={draft.adjustments.workTypeId ?? ''} onChange={v => setDraft({ ...draft, adjustments: { ...draft.adjustments, workTypeId: v || null } })}><option value="">선택 안 함</option>{comparisonBase.finance.salary.workTypes.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}</SelectField>
          {!draft.adjustments.allocation && <><MoneyField label="매월 추가 원금 상환 변화" value={draft.adjustments.extraRepayment} onChange={v => setDraft({ ...draft, adjustments: { ...draft.adjustments, extraRepayment: v ?? 0 } })} />
-         <SelectField label="추가 상환할 대출" value={draft.adjustments.loanId ?? ''} onChange={v => setDraft({ ...draft, adjustments: { ...draft.adjustments, loanId: v || null } })}><option value="">선택 안 함</option>{sim.base.wealth.loans.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}</SelectField></>}
+         <SelectField label="추가 상환할 대출" value={draft.adjustments.loanId ?? ''} onChange={v => setDraft({ ...draft, adjustments: { ...draft.adjustments, loanId: v || null } })}><option value="">선택 안 함</option>{comparisonBase.wealth.loans.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}</SelectField></>}
       </div></AdvancedSettings><p className="small-note">변화량 0은 기존 비교 기준을 유지한다는 뜻입니다. 추가 상환은 여유 현금 범위에서 실행합니다.</p>
     </div><div className="modal-footer"><button type="button" className="button secondary" onClick={() => setDraft(null)}>취소</button><button className="button primary" type="submit" disabled={overAllocated(draft.adjustments.allocation)}>시나리오 저장</button></div></form></Modal>}
     {snapshot && <Modal title={snapshot.name} onClose={() => setSnapshot(null)} wide><div className="form-body"><p className="muted">{new Date(snapshot.createdAt).toLocaleString('ko-KR')} · 엔진 {snapshot.engineVersion} · 당시 결과 요약 (재계산하지 않음)</p><div className="table-scroll"><table><thead><tr><th>시나리오</th><th>저장된 마지막 순자산</th><th>완료 개월</th><th>중단 월</th></tr></thead><tbody>{snapshot.summaries.map(r => <tr key={r.id}><td>{r.id === 'baseline' ? '기준' : snapshot.scenarios.find(s => s.id === r.id)?.name ?? r.id}</td><td>{fmt(r.netWorth)}</td><td>{r.completedMonths}</td><td>{r.stopMonth ?? '—'}</td></tr>)}</tbody></table></div><details className="advanced"><summary>당시 계산 가정 확인</summary><pre className="snapshot-json">{JSON.stringify({ base: snapshot.base, scenarios: snapshot.scenarios }, null, 2)}</pre></details></div></Modal>}

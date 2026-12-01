@@ -87,10 +87,8 @@ export default function OwnedPropertiesPage({ wealth, hidden, initialSeed, onCha
       <div className="inline-heading"><div><h2>실제 보유 부동산</h2><p className="small-note">관심 아파트와 별도입니다. 보유 기록의 평가액이 자산 계정에 저장되며, 매도·임대 변경 시뮬레이션은 실제 기록을 수정하지 않습니다.</p></div>
         <div className="button-row no-margin"><button className="button secondary" onClick={onSearch}><Search size={15} />실거래에서 찾기</button><button className="button primary" onClick={showNew}><Plus size={15} />보유 부동산 직접 등록</button></div>
       </div>
-      {!wealth.useAccounts && <div className="notice">현재 홈은 기본 정보의 자산 요약을 사용합니다. 등록 계정 집계를 켜면 보유 부동산이 연동되며, 기존 요약에 더하지 않습니다.
-        <button className="text-button" onClick={onAssets}>자산 집계 기준 확인</button>
-      </div>}
-      {holdings.some(item => item.property.loanIds.length) && !wealth.useLoans && <p className="notice">미래 자산에 연결한 대출을 반영하려면 대출 및 부채에서 등록 대출 집계를 켜세요.</p>}
+      <div className="small-note">보유 부동산은 홈·자산·미래 자산에 자동 반영됩니다. 기존 부동산·보증금 요약은 중복 합산하지 않습니다.{' '}
+        <button className="text-button" onClick={onAssets}>자산 집계 기준 확인</button></div>
       {holdings.some(item => item.property.tenantDeposit > 0) && <p className="small-note">받은 보증금은 이미 보유한 현금 잔액에 포함해 입력하세요. 부동산 설정은 반환 의무만 추가합니다.</p>}
       {legacy.length > 0 && <p className="small-note">기존 일반 부동산 계정 {legacy.length}건이 있습니다. 등록할 때 기존 계정을 선택하면 평가액을 두 번 더하지 않습니다.</p>}
       {holdings.length === 0 && <p className="empty-copy">아직 상세 보유 부동산이 없습니다. 전국 아파트 실거래에서 단지를 선택하거나 직접 입력하세요.</p>}

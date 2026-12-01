@@ -100,7 +100,10 @@ h2 { font-size: 16px; font-weight: 600; letter-spacing: -.5px; }
 .cash-total { margin-top: 25px; }
 .cash-total > strong { font-size: 21px; font-weight: 500; }
 .composition-bar { height: 7px; border-radius: 0; gap: 2px; }
-.composition-list > div { font-size: 11px; margin-top: 13px; }
+.composition-list > .home-detail-link { display: flex; justify-content: space-between; gap: 8px; align-items: center; width: 100%; font-size: 11px; margin-top: 13px; color: var(--secondary); }
+.home-detail-link { background: none; color: inherit; text-align: start; cursor: pointer; }
+.home-detail-link:not(.metric) { border: 0; padding: 0; }
+.home-detail-link:hover strong { text-decoration: underline; text-underline-offset: 4px; }
 .composition-list strong { font-weight: 500; }
 .insight-highlight { font-family: var(--display-font); font-size: 35px; line-height: 1.25; letter-spacing: -1px; font-weight: 400; color: var(--text); }
 .insight-highlight span { font-family: -apple-system, BlinkMacSystemFont, sans-serif; font-size: 10px; letter-spacing: 0; }

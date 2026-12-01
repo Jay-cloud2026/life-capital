@@ -3,6 +3,7 @@ import { AdvancedSettings } from '../components/SettingsEditor'
 import type { AllocationSplit, CashAllocation, ScenarioAdjustments, SimulationBase } from '../domain/simulation'
 import type { UserData } from '../domain/types'
 import { RateFields } from './EconomySettings'
+import { usesRegisteredLoans } from '../engines/financialLedger'
 
 const emptySplit = (): AllocationSplit => ({ saving: 0, investment: 0, debt: 0 })
 const newAllocation = (): CashAllocation => ({ monthly: emptySplit(), bonus: emptySplit(), depositId: null, investmentId: null, loanId: null })
@@ -15,7 +16,7 @@ export default function StrategySettings({ value, onChange, base, user }: {
   const housing = user.simulation.housing.strategies
   const allocation = value.allocation
   const loans = [
-    ...(base.wealth.useLoans ? base.wealth.loans : []),
+    ...(base.liveSources && usesRegisteredLoans(base.wealth) || base.wealth.useLoans ? base.wealth.loans : []),
     ...(value.housing?.transactions ?? base.transactions ?? []).flatMap(transaction => transaction.newLoan ? [transaction.newLoan] : []),
   ]
   return <>

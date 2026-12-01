@@ -10,11 +10,8 @@ import type { AssetRecord, Profile, StoredState, Theme } from './domain/types'
 import type { FinanceData } from './domain/finance'
 import { createWealth, type WealthData } from './domain/wealth'
 import { createSimulation, type SimulationData } from './domain/simulation'
-import { calculateOverview } from './engines/overview'
-import { calculateCashFlow, calculateYear } from './engines/cashflow'
-import { accountsToProfile } from './engines/assets'
 import { projectCurrent } from './engines/projection'
-import { managedPropertyIds, portfolioOperating } from './engines/ownedProperty'
+import { financialOverview, ledgerFinance, usesExpenseItems, usesRegisteredLoans } from './engines/financialLedger'
 import type { OwnedPropertySeed } from './domain/ownedProperty'
 import { money } from './lib/format'
 import { STORAGE_KEY, LEGACY_STORAGE_KEY, PREVIOUS_STORAGE_KEY, WEALTH_STORAGE_KEY, loadState, parseBackup, saveState, serializeBackup } from './storage/store'
@@ -78,13 +75,6 @@ const mobilePages = [
   { id: 'market', label: '부동산', icon: Building2 },
   { id: 'projection', label: '미래', icon: TrendingUp },
 ]
-const assetKinds = [
-  { key: 'cash', label: '현금 및 예적금', color: 'var(--chart-primary)' },
-  { key: 'investments', label: '금융투자', color: 'var(--chart-secondary)' },
-  { key: 'pension', label: '연금', color: 'var(--chart-tertiary)' },
-  { key: 'realEstate', label: '부동산·보증금', color: 'var(--chart-quaternary)' },
-] as const
-
 function localMonth() {
   const now = new Date()
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
@@ -123,28 +113,21 @@ export default function App() {
     },
   }
   const p = user.profile
-  const balanceProfile = accountsToProfile(p, user.wealth)
-  const activeLoanIds = new Set(user.wealth.useLoans ? user.wealth.loans.map(loan => loan.id) : [])
-  const propertyIds = managedPropertyIds(user.wealth)
-  const cashFlow = calculateCashFlow(user.finance, p, localMonth(), user.wealth.projection, activeLoanIds, propertyIds)
-  const yearFlow = calculateYear(user.finance, p, new Date().getFullYear(), user.wealth.projection, activeLoanIds, propertyIds)
-  const propertyOperating = portfolioOperating(user.wealth, localMonth())
-  const yearProperty = yearFlow.months.map(item => portfolioOperating(user.wealth, item.month))
-  const yearRent = yearProperty.reduce((total, item) => total + item.rent, 0)
-  const yearCosts = yearProperty.reduce((total, item) => total + item.costs, 0)
-  const income = user.finance.enabled ? cashFlow.income : balanceProfile.monthlyTakeHome
-  const expenses = user.finance.enabled ? cashFlow.expenses : balanceProfile.monthlyExpenses
-  const overviewProfile = { ...balanceProfile, monthlyTakeHome: income === null ? null : income + propertyOperating.rent,
-    monthlyExpenses: expenses === null ? null : expenses + propertyOperating.costs }
-  const summary = {
-    ...calculateOverview(overviewProfile, user.records),
-    ...(user.finance.enabled ? { annualTakeHome: yearFlow.income === null ? null : yearFlow.income + yearRent,
-      annualSurplus: yearFlow.surplus === null ? null : yearFlow.surplus + yearRent - yearCosts } : {}),
-    ...(user.wealth.useAccounts ? {
-      emergencyMonths: overviewProfile.monthlyExpenses !== null && overviewProfile.monthlyExpenses > 0
-        ? user.wealth.accounts.filter(a => a.kind === 'cash').reduce((sum, a) => sum + a.value, 0) / overviewProfile.monthlyExpenses : null,
-    } : {}),
-  }
+  const currentMonth = localMonth()
+  const summary = useMemo(() => financialOverview(user, currentMonth), [user, currentMonth])
+  const balanceProfile = summary.balance
+  const { budget } = summary
+  const deposits = user.wealth.accounts.filter(account => account.kind === 'deposit').reduce((total, account) => total + account.value, 0)
+  const leaseDeposits = user.wealth.accounts.filter(account => account.kind === 'leaseDeposit').reduce((total, account) => total + account.value, 0)
+  const composition = [
+    { label: summary.registered.has('cash') ? '현금' : '현금·예적금 요약', value: summary.cash, color: 'var(--chart-primary)', page: 'assets' },
+    ...(summary.registered.has('cash') ? [{ label: '예적금', value: deposits, color: 'var(--chart-secondary)', page: 'assets' }] : []),
+    { label: '금융투자', value: balanceProfile.investments, color: 'var(--chart-tertiary)', page: 'assets' },
+    { label: '연금', value: balanceProfile.pension, color: 'var(--chart-debt)', page: 'assets' },
+    { label: summary.registered.has('realEstate') ? '보유 부동산' : '부동산·보증금 요약',
+      value: balanceProfile.realEstate === null ? null : balanceProfile.realEstate - leaseDeposits, color: 'var(--chart-quaternary)', page: 'owned' },
+    ...(summary.registered.has('realEstate') ? [{ label: '내가 낸 임차 보증금', value: leaseDeposits, color: 'var(--muted)', page: 'assets' }] : []),
+  ]
   const projection = useMemo(() => pageId === 'home' ? projectCurrent(user) : null, [user, pageId])
   const targetReached = p.targetAssets === null ? null : projection?.rows.find(row => row.netWorth >= p.targetAssets!)
   const privacy = state.preferences.privacy
@@ -152,7 +135,6 @@ export default function App() {
   const currentPage = pages.find(page => page.id === pageId)!
   const currentGroup = groups.find(group => group.pages.includes(currentPage))!
   const today = new Date()
-  const currentMonth = localMonth()
   const sortedRecords = [...user.records].sort((a, b) => a.month.localeCompare(b.month))
   const visibleRecords = sortedRecords.filter(record => {
     if (range === 'all') return true
@@ -261,7 +243,7 @@ export default function App() {
   function setTheme(theme: Theme) { update(s => ({ ...s, preferences: { ...s.preferences, theme } })) }
   function setFinance(value: FinanceData): boolean {
     try {
-      const finance = parseFinance(value)
+      const finance = parseFinance(ledgerFinance(usesExpenseItems(user.finance) ? { ...value, expenseMode: 'items' } : value))
       // A successful edit must remain exportable/restorable within the backup size limit.
       parseBackup(JSON.stringify({ ...state, user: { ...user, finance } }))
       if (demo) setDemoData(data => ({ ...data, finance }))
@@ -274,7 +256,13 @@ export default function App() {
   }
   function setWealth(value: WealthData): boolean {
     try {
-      const wealth = parseWealth(value)
+      const recordedAssetBuckets = [...new Set([
+        ...(value.recordedAssetBuckets ?? []), ...user.wealth.accounts.map(account => assetBucket[account.kind]),
+        ...value.accounts.map(account => assetBucket[account.kind]),
+      ])]
+      const wealth = parseWealth({ ...value, recordedAssetBuckets,
+        useLoans: user.wealth.loans.length > 0 || usesRegisteredLoans(value),
+      })
       parseBackup(JSON.stringify({ ...state, version: 4, user: { ...user, wealth } }))
       if (demo) setDemoData(data => ({ ...data, wealth }))
       else update(s => ({ ...s, user: { ...s.user, wealth } }))
@@ -343,9 +331,9 @@ export default function App() {
   }
 
   const metrics = [
-    { label: user.finance.enabled ? '이번 달 예상 순수입' : '월 예상 실수령액', value: overviewProfile.monthlyTakeHome, note: user.finance.enabled ? '급여·수당·성과급·부업 합계' : '직접 입력한 월평균 금액', icon: BriefcaseBusiness },
-    { label: user.finance.enabled ? '올해 예상 순수입' : '연 환산 실수령액', value: summary.annualTakeHome, note: user.finance.enabled ? '현재 급여 기준 + 월별 등록 수입' : '월평균 × 12 · 성과급 제외', icon: ArrowDownLeft },
-    { label: user.finance.enabled ? '올해 예상 생활비 차감 잉여' : '연 환산 생활비 차감 잉여', value: summary.annualSurplus, note: '대출 상환·투자 이체 전', icon: TrendingUp },
+    { label: '월 예상 순수입', value: budget.income, note: '급여·성과급·부업·임대료', icon: BriefcaseBusiness, page: 'salary' },
+    { label: '월 예상 총지출', value: budget.expenses, note: '생활비·보유비·대출 이자와 비용', icon: ArrowDownLeft, page: 'cashflow' },
+    { label: '월 예상 잉여금', value: budget.surplus, note: '대출 원금 상환 후 · 투자 이체 전', icon: TrendingUp, page: 'cashflow' },
   ]
 
   return <div className="app-shell">
@@ -401,9 +389,10 @@ export default function App() {
           <section className="wealth-overview" aria-label="자산 요약">
             <div className="wealth-main"><div className="section-label"><span className="section-index">01</span> 현재 순자산 <span className="tag">{demo ? '예시' : '사용자 입력'}</span></div><div className="wealth-number">{fmt(summary.netWorth)}</div>
               {summary.monthChange === null ? <p className="muted">월별 기록을 쌓으면 전월 대비 변화를 확인할 수 있어요.</p> : <p className={summary.monthChange >= 0 ? 'positive' : 'negative'}><TrendingUp size={14} />{sortedRecords.at(-1)?.month} 기록 기준 전월 대비 {fmt(summary.monthChange)}</p>}
-              <div className="wealth-sub"><span>총자산 <strong>{fmt(summary.totalAssets)}</strong></span><span>총부채 <strong>{fmt(balanceProfile.debt)}</strong></span></div>
-            </div>
-            <div className="metric-grid">{metrics.map(metric => <div className="metric" key={metric.label}><metric.icon size={19} strokeWidth={1.5} /><div className="section-label">{metric.label}</div><strong>{fmt(metric.value)}</strong><small>{metric.note}</small></div>)}</div>
+               <div className="wealth-sub"><button className="home-detail-link" onClick={() => navigate('assets')}>총자산 <strong>{fmt(summary.totalAssets)}</strong></button><button className="home-detail-link" onClick={() => navigate('loans')}>총부채 <strong>{fmt(balanceProfile.debt)}</strong></button></div>
+               {(summary.assetMissing || summary.debtsIncomplete) && <p className="small-note">입력한 금액 기준입니다. 미입력 자산·부채는 합계에 포함하지 않았습니다.</p>}
+             </div>
+             <div className="metric-grid">{metrics.map(metric => <button type="button" className="metric home-detail-link" key={metric.label} onClick={() => navigate(metric.page)}><metric.icon size={19} strokeWidth={1.5} /><span className="section-label">{metric.label}</span><strong>{fmt(metric.value)}</strong><small>{metric.note}</small></button>)}</div>
           </section>
           <div className="dashboard-primary">
             <section className="panel history-panel">
@@ -429,32 +418,34 @@ export default function App() {
 
           <div className="dashboard-secondary">
             <section className="panel cash-panel">
-              <div className="panel-heading"><h2>한 달의 현금흐름</h2><span className="tag">{user.finance.enabled ? '급여·지출 계산 기준' : '월평균 입력 기준'}</span></div>
-              <div className="cash-row"><span><span className="legend-dot" />순수입</span><strong>{fmt(overviewProfile.monthlyTakeHome)}</strong></div>
-              <div className="cash-bar"><span style={{ width: !privacy && overviewProfile.monthlyTakeHome !== null && overviewProfile.monthlyTakeHome > 0 ? '100%' : '0%' }} /></div>
-              <div className="cash-row"><span><span className="legend-dot expense-dot" />생활비</span><strong>{fmt(overviewProfile.monthlyExpenses)}</strong></div>
-              <div className="cash-bar expense"><span style={{ width: !privacy && overviewProfile.monthlyTakeHome !== null && overviewProfile.monthlyTakeHome > 0 && overviewProfile.monthlyExpenses !== null ? `${Math.min(100, overviewProfile.monthlyExpenses / overviewProfile.monthlyTakeHome * 100)}%` : '0%' }} /></div>
-              <div className="cash-total"><div><span>생활비 차감 후 잉여</span><small>대출 원리금·투자 이체 반영 전</small></div><strong className={summary.surplus !== null && summary.surplus < 0 ? 'negative' : 'blue'}>{fmt(summary.surplus)}</strong></div>
+               <div className="panel-heading"><h2>올해의 현금흐름</h2><span className="tag">현재 입력 기준 예상</span></div>
+               <div className="cash-row"><span>연간 순수입</span><strong>{fmt(summary.annualTakeHome)}</strong></div>
+               <div className="cash-row"><span>연간 잉여금</span><strong>{fmt(summary.annualSurplus)}</strong></div>
+               <details className="formula"><summary>자산과 현금흐름 계산 근거</summary>
+                 <p>순자산 = 총자산 − 등록 대출 {fmt(summary.loanBalance)} − 임차인에게 반환할 보증금 {fmt(summary.tenantDeposits)}. 상세 등록한 분류는 기존 요약값을 대체합니다.</p>
+                 <p>이번 달 총지출은 생활비·보유비 {fmt(budget.expenseBase)} + 대출 이자 {fmt(budget.interest)} + 비용 {fmt(budget.costs)}입니다. 잉여금을 계산할 때는 원금 {fmt(budget.principal)}도 차감합니다.</p>
+                 <p>성과급은 지급월에 반영합니다. 가상 주거 거래와 투자 이체는 위 수치에 포함하지 않습니다.</p>
+               </details>
             </section>
             <section className="panel composition-panel">
               <div className="panel-heading"><h2>내 자산의 구성</h2><Wallet size={18} className="muted" /></div>
-              <div className="composition-bar" aria-hidden="true">{assetKinds.map(asset => <span key={asset.key} style={{ background: asset.color, width: !privacy && summary.totalAssets ? `${(balanceProfile[asset.key] ?? 0) / summary.totalAssets * 100}%` : 0 }} />)}</div>
-              <div className="composition-list">{assetKinds.map(asset => <div key={asset.key}><span><i style={{ background: asset.color }} />{asset.label}</span><strong>{fmt(balanceProfile[asset.key])}</strong></div>)}</div>
+               <div className="composition-bar" aria-hidden="true">{composition.map(asset => <span key={asset.label} style={{ background: asset.color, width: !privacy && summary.totalAssets ? `${(asset.value ?? 0) / summary.totalAssets * 100}%` : 0 }} />)}</div>
+               <div className="composition-list">{composition.map(asset => <button className="home-detail-link" key={asset.label} onClick={() => navigate(asset.page)}><span><i style={{ background: asset.color }} />{asset.label}</span><strong>{fmt(asset.value)}</strong></button>)}</div>
               <p className="small-note">연금·보증금은 즉시 쓸 수 있는 현금과 다릅니다.</p>
             </section>
             <section className="panel insight-panel">
               <div className="panel-heading"><h2>숫자로 읽는 나의 현재</h2><span className="tag">계산 기반</span></div>
-              {summary.savingRate !== null ? <><div className="insight-highlight">{privacy ? '•••' : `${summary.savingRate.toFixed(1)}%`}<span>생활비 차감 잉여율</span></div><p>입력한 실수령액 중 생활비를 제외한 비중입니다. 실제 저축률은 대출 상환 등 추가 현금흐름에 따라 달라집니다.</p></> : <><div className="insight-highlight">첫 번째 인사이트</div><p>월 실수령액과 생활비를 입력하면 내 현금흐름의 여유를 확인할 수 있습니다.</p></>}
-              <details className="formula"><summary>계산 근거 보기</summary><p>(월 실수령액 − 월 생활비) ÷ 월 실수령액 × 100. 수입이 0원이거나 미입력이면 계산하지 않습니다.</p></details>
+               {summary.savingRate !== null ? <><div className="insight-highlight">{privacy ? '•••' : `${summary.savingRate.toFixed(1)}%`}<span>예상 저축률</span></div><p>월 순수입에서 소비와 이자를 제외해 남는 비중입니다. 원금 상환은 자산을 늘리는 쪽으로 분류합니다.</p></> : <><div className="insight-highlight">첫 번째 인사이트</div><p>월 소득과 지출을 입력하면 현금흐름의 여유를 확인할 수 있습니다.</p></>}
+               <details className="formula"><summary>저축률 계산 근거 보기</summary><p>(월 순수입 − 월 총지출) ÷ 월 순수입 × 100. 수입이 0원이거나 미입력이면 계산하지 않습니다.</p></details>
               <div className="emergency-line"><ShieldCheck size={16} /><span>현금 기준 생활비 <strong>{privacy ? '•••' : summary.emergencyMonths === null ? '미입력' : `${summary.emergencyMonths.toFixed(1)}개월`}</strong></span></div>
             </section>
           </div>
           <section className="next-banner"><div><span>THE NEXT VERSION OF YOU</span><h3>오늘의 선택이 만들어가는 미래의 나.</h3><p>일하는 시간부터 살고 싶은 집까지, 서로 다른 내일을 비교하세요.</p></div><button className="text-button" onClick={() => navigate('scenarios')}>내 선택 비교하기 <ArrowRight size={16} /></button></section>
-          <p className="dashboard-disclaimer">주거 거래 전략·확률 경로·공유 목적 출금 역산을 지원합니다. 세금은 별도 2026 추정 도구이며 공식 실거래 조회에는 서버 키 설정이 필요합니다. {user.finance.enabled ? '급여·지출 설정 적용 중.' : '홈 현금흐름은 월평균 입력 기준.'} 미래 운용·상환 결과는 ‘미래 자산’에서 확인합니다.</p>
+           <p className="dashboard-disclaimer">잔액은 등록한 실제 정보이고, 월·연간 현금흐름은 현재 급여·지출·약정 상환 기준의 예상입니다. 가상 주거 거래의 결과는 ‘미래 자산’에서 확인할 수 있습니다.</p>
         </>}
 
         {(pageId === 'salary' || pageId === 'cashflow') && <Suspense fallback={<BrandLoading />}>
-          {pageId === 'salary' ? <SalaryPage key={demo ? 'demo' : 'real'} finance={user.finance} profile={p} hidden={privacy} onChange={setFinance} onEditProfile={edit} onGrowthSettings={() => navigate('projection')} /> : <CashFlowPage key={demo ? 'demo' : 'real'} user={user} hidden={privacy} onChange={setFinance} onEditProfile={edit} />}
+          {pageId === 'salary' ? <SalaryPage key={demo ? 'demo' : 'real'} finance={user.finance} profile={p} wealth={user.wealth} hidden={privacy} onChange={setFinance} onEditProfile={edit} onGrowthSettings={() => navigate('projection')} /> : <CashFlowPage key={demo ? 'demo' : 'real'} user={user} hidden={privacy} onChange={setFinance} onEditProfile={edit} />}
         </Suspense>}
         {['assets', 'loans', 'projection'].includes(pageId) && <Suspense fallback={<BrandLoading />}>
           {pageId === 'assets' ? <AssetsPage key={demo ? 'demo' : 'real'} wealth={user.wealth} profile={p} hidden={privacy} onChange={setWealth} onOwned={() => navigate('owned')} /> : pageId === 'loans' ? <LoansPage key={demo ? 'demo' : 'real'} wealth={user.wealth} hidden={privacy} onChange={setWealth} /> : <ProjectionPage key={demo ? 'demo' : 'real'} user={user} hidden={privacy} onChange={setWealth} />}

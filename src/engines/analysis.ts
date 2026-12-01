@@ -2,10 +2,7 @@ import type { UserData } from '../domain/types'
 import type { AnalysisSettings } from '../domain/analysis'
 import type { LifeEvent } from '../domain/simulation'
 import type { EconomyRates } from '../domain/wealth'
-import { accountsToProfile } from './assets'
-import { calculateCashFlow } from './cashflow'
-import { calculateLoanSchedule } from './loan'
-import { calculateOverview } from './overview'
+import { financialOverview, liveProjectionInputs } from './financialLedger'
 import { currentOverrides, projectCurrent, runProjection } from './projection'
 import { monthIndex, shiftMonth } from './salary'
 
@@ -27,8 +24,8 @@ export function runRetirement(user: UserData) {
 }
 
 export function runStress(user: UserData) {
-  const working = structuredClone(user)
-  const { events, transactions } = currentOverrides(working)
+  const working = structuredClone(liveProjectionInputs(user))
+  const { events, transactions } = currentOverrides(user)
   const shock = applyStress(working, user.simulation.analysis.stress, events ?? [])
   return { immediateLoss: shock.immediateLoss, baseline: projectCurrent(user), stressed: runProjection(working, { transactions, events: shock.events, rateDelta: shock.rateDelta }) }
 }
@@ -60,18 +57,13 @@ export function applyStress(working: Pick<UserData, 'finance' | 'wealth'>, s: An
 }
 
 export function financialHealth(user: UserData) {
-  const p = accountsToProfile(user.profile, user.wealth)
   const month = user.wealth.projection.startMonth
-  const cf = calculateCashFlow(user.finance, p, month, user.wealth.projection,
-    new Set(user.wealth.useLoans ? user.wealth.loans.map(loan => loan.id) : []))
-  const effective = user.finance.enabled ? { ...p, monthlyTakeHome: cf.income, monthlyExpenses: cf.expenses } : p
-  const summary = calculateOverview(effective, user.records)
-  const service = user.wealth.useLoans ? user.wealth.loans.reduce((sum, l) => sum + (calculateLoanSchedule(l).find(r => r.month === month)?.payment ?? 0), 0) : p.debt === 0 ? 0 : null
-  const cash = user.wealth.useAccounts ? user.wealth.accounts.filter(a => a.kind === 'cash').reduce((sum, a) => sum + a.value, 0) : p.cash
+  const { budget, balance, totalAssets, savingRate, emergencyMonths, loanBalance } = financialOverview(user, month)
+  const service = user.wealth.loans.length || loanBalance === 0 ? budget.interest + budget.principal + budget.costs : null
   return {
-    savingRate: summary.savingRate,
-    debtRatio: p.debt !== null && summary.totalAssets !== null && summary.totalAssets > 0 ? p.debt / summary.totalAssets * 100 : null,
-    debtServiceRatio: service !== null && effective.monthlyTakeHome !== null && effective.monthlyTakeHome > 0 ? service / effective.monthlyTakeHome * 100 : null,
-    emergencyMonths: cash !== null && effective.monthlyExpenses !== null && effective.monthlyExpenses > 0 ? cash / effective.monthlyExpenses : null,
+    savingRate,
+    debtRatio: balance.debt !== null && totalAssets !== null && totalAssets > 0 ? balance.debt / totalAssets * 100 : null,
+    debtServiceRatio: service !== null && budget.income !== null && budget.income > 0 ? service / budget.income * 100 : null,
+    emergencyMonths,
   }
 }

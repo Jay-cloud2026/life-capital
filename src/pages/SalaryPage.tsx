@@ -2,8 +2,9 @@ import { useState } from 'react'
 import { ChevronLeft, ChevronRight, Plus, Trash2 } from 'lucide-react'
 import type { Bonus, FinanceData, PayRule, SalarySettings, WorkEntry } from '../domain/finance'
 import type { Profile } from '../domain/types'
+import type { WealthData } from '../domain/wealth'
 import { additionalWorkHours, calculateBonus, calculateSalary, calculateWork, hourlyRate, salaryBasis, shiftMonth, solveExtraHours } from '../engines/salary'
-import { calculateYear } from '../engines/cashflow'
+import { ledgerYear } from '../engines/financialLedger'
 import { exactMoney, money } from '../lib/format'
 import { Modal } from '../components/Modal'
 import { AdvancedSettings, SettingsEditor } from '../components/SettingsEditor'
@@ -17,12 +18,12 @@ import DependentEligibilityPanel from './DependentEligibilityPanel'
 import MonthlyWorkForm from './MonthlyWorkForm'
 import './salary.css'
 
-type Props = { finance: FinanceData; profile: Profile; hidden: boolean; onChange: (value: FinanceData) => boolean; onEditProfile: () => void; onGrowthSettings: () => void }
+type Props = { finance: FinanceData; profile: Profile; wealth: WealthData; hidden: boolean; onChange: (value: FinanceData) => boolean; onEditProfile: () => void; onGrowthSettings: () => void }
 const tabs = [['pay', '급여 설정'], ['work', '월별 근무'], ['bonus', '성과급'], ['strategy', '근무 전략']] as const
 const modeLabels = { direct: '실수령액 직접 입력', gross: '월급제 (기존 설정)', monthly: '월급제', annual: '연봉제', hourly: '시급제', detailed: '상세 급여명세서' }
 const basisOptions = <><option value="fixed">고정 금액</option><option value="hourly">시급 × 시간</option><option value="basePercent">월 기본급 비율</option><option value="annualPercent">계약 연봉 비율</option></>
 
-export default function SalaryPage({ finance, profile, hidden, onChange, onEditProfile, onGrowthSettings }: Props) {
+export default function SalaryPage({ finance, profile, wealth, hidden, onChange, onEditProfile, onGrowthSettings }: Props) {
   const [tab, setTab] = useState<string>('pay')
   const [month, setMonth] = useState(thisMonth)
   const [rule, setRule] = useState<PayRule | null>(null)
@@ -36,7 +37,7 @@ export default function SalaryPage({ finance, profile, hidden, onChange, onEditP
   const s = finance.salary
   const result = calculateSalary(s, profile, month)
   const basis = salaryBasis(s, profile)
-  const year = calculateYear(finance, profile, Number(month.slice(0, 4)))
+  const year = ledgerYear({ finance, profile, wealth }, Number(month.slice(0, 4)))
   const setSalary = (patch: Partial<SalarySettings>) => onChange({ ...finance, salary: { ...s, ...patch } })
   const moneyValue = (value: number | null) => money(value, hidden)
   const monthEntries = s.workEntries.filter(e => e.date.slice(0, 7) === month).sort((a, b) => a.date.localeCompare(b.date))
@@ -102,7 +103,7 @@ export default function SalaryPage({ finance, profile, hidden, onChange, onEditP
     </details></section>
 
     {tab === 'pay' && <div className="finance-columns">
-      <SettingsEditor title="내 급여 계산 방식" summary={<p>{modeLabels[s.mode]} · 기본 급여 <strong>{moneyValue(s.mode === 'direct' ? result.baseNet : result.contractGross)}</strong> · 홈 반영 {finance.enabled ? '켜짐' : '꺼짐'}</p>}>
+      <SettingsEditor title="내 급여 계산 방식" summary={<p>{modeLabels[s.mode]} · 기본 급여 <strong>{moneyValue(s.mode === 'direct' ? result.baseNet : result.contractGross)}</strong> · 홈과 미래 자산에 자동 반영</p>}>
         <SelectField label="급여 계산 모드" value={s.mode} onChange={mode => setSalary({ mode: mode as SalarySettings['mode'] })}>
           {(['direct', 'annual', 'monthly', 'hourly', 'detailed', ...(s.mode === 'gross' ? ['gross' as const] : [])] as const).map(mode => <option key={mode} value={mode}>{modeLabels[mode]}</option>)}
         </SelectField>
@@ -115,7 +116,6 @@ export default function SalaryPage({ finance, profile, hidden, onChange, onEditP
           {s.deductionMode === 'total' && <MoneyField label="월 기본 급여 공제 총액" value={s.monthlyDeductions} hint="명세서의 세금·보험료 합계. 모르면 비워 두고 세전 금액부터 확인하세요." onChange={v => setSalary({ monthlyDeductions: v })} />}
           {s.deductionMode === 'percent' && <DecimalField label="기본 급여 예상 공제율" value={s.deductionPercent ?? null} onChange={deductionPercent => setSalary({ deductionPercent })} hint="예: 세전 300만 원에 10%를 입력하면 30만 원 공제. 실제 세금과 보험료는 달라질 수 있습니다." />}
         </>}
-        <CheckField label="급여·부업·지출 계산값을 홈 대시보드에 적용" checked={finance.enabled} onChange={enabled => onChange({ ...finance, enabled })} />
         <AdvancedSettings label="공제 항목·통상시급·수당">
           {s.mode !== 'direct' && <SelectField label="월 기본 급여 공제 방식" value={s.deductionMode} onChange={v => setSalary({ deductionMode: v as SalarySettings['deductionMode'] })}><option value="total">공제 총액 직접 입력</option><option value="percent">예상 공제율 사용</option><option value="items">공제 항목별 입력</option></SelectField>}
           {s.mode !== 'direct' && s.deductionMode === 'items' && <>

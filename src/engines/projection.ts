@@ -8,8 +8,10 @@ import { additionalWorkHours, calculateWork, monthIndex, shiftMonth } from './sa
 import { growthBetween, ratesForYear } from './economy'
 import { applyHousingTransactions, moveCash as cashMove, type TransactionContext } from './transactions'
 import { managedProperties, managedPropertyIds, operatingAmounts, tenantLiability } from './ownedProperty'
+import { liveProjectionInputs } from './financialLedger'
 
 export interface ProjectionOverrides {
+  liveSources?: boolean
   incomeDelta?: number
   expenseDelta?: number
   additionalWorkHours?: number
@@ -80,14 +82,14 @@ export interface ProjectionResult {
 }
 
 export function runProjection(user: Pick<UserData, 'wealth' | 'profile' | 'finance'>, overrides: ProjectionOverrides = {}): ProjectionResult {
-  const { wealth, profile, finance } = user
+  const { wealth, profile, finance } = overrides.liveSources ? liveProjectionInputs(user) : user
   const config = wealth.projection
   const allocation = overrides.allocation
   const errors: string[] = []
   if (overrides.monthlyCashFlows && (overrides.monthlyCashFlows.length !== config.months || overrides.monthlyCashFlows.some(f => !Number.isFinite(f.income) || !Number.isFinite(f.expenses) || Math.abs(f.income) > 1e14 || f.expenses < 0 || f.expenses > 1e14))) errors.push('공동 원장의 월별 현금흐름을 확인하세요.')
   if (!wealth.useAccounts) errors.push('자산 및 투자에서 계정 기반 자산을 선택하세요. 기존 요약 자산은 자동으로 더하지 않습니다.')
   if (!wealth.accounts.some(a => a.kind === 'cash')) errors.push('0원이라도 현금·입출금 계정이 하나 필요합니다.')
-  if (!wealth.useLoans && profile.debt !== 0) errors.push('보유 부채가 있거나 미입력입니다. 대출 상세 계산을 켜고 상환 조건을 등록하거나, 부채가 없으면 기본 정보에 0원을 입력하세요.')
+  if (!wealth.useLoans && profile.debt !== 0) errors.push('대출 잔액과 남은 기간 등 상환 조건을 등록해 주세요. 대출이 없다면 대출 및 부채에서 ‘등록 대출 없음’을 선택하세요.')
   if (!wealth.useLoans && wealth.accounts.some(a => a.ownedProperty?.loanIds.some(id => wealth.loans.some(loan => loan.id === id && loan.balance > 0)))) {
     errors.push('보유 부동산의 연결 대출을 반영하려면 대출 상세 계산을 켜세요.')
   }
@@ -198,9 +200,9 @@ export function runProjection(user: Pick<UserData, 'wealth' | 'profile' | 'finan
     if ((overrides.additionalWorkHours ?? 0) > 0) {
       const type = futureFinance.salary.workTypes.find(t => t.id === overrides.workTypeId)
       const settings = futureFinance.salary
-      const included = config.cashFlowMode === 'finance' && (settings.includesWork || settings.mode === 'direct' && settings.directIncludesExtras)
-      const extraNet = included ? 0 : type
-        ? calculateWork(type, additionalWorkHours(settings, type, month, overrides.additionalWorkHours!), settings).net : null
+      const included = config.cashFlowMode === 'finance' && settings.includesWork
+      const extraNet = !type ? null : included ? 0
+        : calculateWork(type, additionalWorkHours(settings, type, month, overrides.additionalWorkHours!), settings).net
       if (extraNet === null) { result.errors.push('추가 근무 전략의 시급·가산·공제 또는 근무 유형이 미입력입니다.'); break }
       income += extraNet
     }
@@ -382,6 +384,7 @@ export function projectCurrent(user: UserData): ProjectionResult {
 export function currentOverrides(user: UserData): ProjectionOverrides {
   const housing = user.simulation?.housing
   return {
+    liveSources: true,
     events: user.simulation?.applyEvents ? user.simulation.events : [],
     transactions: housing?.strategies?.find(s => s.id === housing.activeStrategyId)?.transactions ?? [],
   }

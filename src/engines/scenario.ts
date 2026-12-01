@@ -4,13 +4,21 @@ import { emptyAdjustments } from '../domain/simulation'
 import { currentOverrides, runProjection } from './projection'
 import { applyStress } from './analysis'
 
-export const ENGINE_VERSION = '0.9.0'
+export const ENGINE_VERSION = '0.10.0'
 export function captureBase(user: UserData): SimulationBase {
   return structuredClone({
     profile: user.profile, finance: { ...user.finance, cashRecords: [] }, wealth: user.wealth,
     events: user.simulation.applyEvents ? user.simulation.events : [],
     transactions: currentOverrides(user).transactions ?? [],
+    liveSources: true,
   })
+}
+
+export function applyCurrentFinances(base: SimulationBase, user: UserData): SimulationBase {
+  return {
+    ...base, profile: user.profile, finance: { ...user.finance, cashRecords: [] },
+    wealth: { ...user.wealth, projection: base.wealth.projection }, liveSources: true,
+  }
 }
 export function projectScenario(base: SimulationBase, scenario: Scenario, months = base.wealth.projection.months, additionalIncome = 0) {
   const working = structuredClone(base)
@@ -29,7 +37,7 @@ export function projectScenario(base: SimulationBase, scenario: Scenario, months
   const commonInvestment = config.economy?.investment
   if (config.economy) config.economy = addInvestmentDelta(config.economy)
   if (config.economyYears) config.economyYears = config.economyYears.map(year => ({ ...year, rates: addInvestmentDelta(year.rates) }))
-  if (a.allocation && Object.values(a.allocation.bonus).some(rate => rate > 0) && config.cashFlowMode !== 'finance') {
+  if (a.allocation && Object.values(a.allocation.bonus).some(rate => rate > 0) && !base.liveSources && config.cashFlowMode !== 'finance') {
     errors.push('성과급을 별도로 배분하려면 미래 현금흐름을 급여·근무·성과급 기준으로 바꾸고 비교 기준을 다시 고정하세요.')
   }
   for (const account of working.wealth.accounts) {
@@ -50,6 +58,7 @@ export function projectScenario(base: SimulationBase, scenario: Scenario, months
       incomeDelta: a.incomeDelta + additionalIncome, expenseDelta: a.expenseDelta, additionalWorkHours: a.additionalWorkHours, workTypeId: a.workTypeId,
       events: shock?.events ?? events, transactions: a.housing?.transactions ?? working.transactions ?? [],
       allocation: a.allocation, rateDelta: shock?.rateDelta,
+      liveSources: base.liveSources,
     })
   const warnings: string[] = []
   const limit = working.finance.salary.monthlyWorkLimit

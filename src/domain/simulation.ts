@@ -51,6 +51,7 @@ export interface SimulationBase {
   wealth: WealthData
   events: LifeEvent[]
   transactions: HousingTransaction[]
+  liveSources?: boolean
 }
 export interface Goal {
   id: string

@@ -35,14 +35,14 @@ export function managedProperties(accounts: AssetAccount[]) {
   return accounts.flatMap(account => account.ownedProperty ? [account.ownedProperty] : [])
 }
 export function managedPropertyIds(wealth: WealthData) {
-  return new Set(wealth.useAccounts ? wealth.accounts.filter(account => account.ownedProperty).map(account => account.id) : [])
+  return new Set(wealth.accounts.filter(account => account.ownedProperty).map(account => account.id))
 }
 
 export function portfolioOperating(wealth: WealthData, month: string) {
   let rent = 0
   let costs = 0
   let depositReturns = 0
-  if (wealth.useAccounts) for (const property of managedProperties(wealth.accounts)) {
+  for (const property of managedProperties(wealth.accounts)) {
     if (month < property.acquiredOn.slice(0, 7)) continue
     const ended = property.leaseEndMonth !== null && month >= property.leaseEndMonth
     const amounts = operatingAmounts(property, month, wealth.projection)

@@ -1,6 +1,7 @@
 import type { UserData } from '../domain/types'
 import { currentOverrides, projectCurrent, runProjection, type ProjectionRow } from './projection'
 import type { Loan } from '../domain/wealth'
+import { liveProjectionInputs } from './financialLedger'
 
 /** Separate-wallet household aggregation. Never assumes permission to transfer spouse funds. */
 export function projectHousehold(primary: UserData, partner: UserData) {
@@ -64,9 +65,10 @@ export function projectPooledHousehold(primary: UserData, partner: UserData, opt
     rateChanges: loan.rateChanges.map(r => ({ ...r, id: prefix + r.id })),
   })
   const trades = [primary, partner].map((user, i) => {
+    const { wealth } = liveProjectionInputs(user)
     const prefix = i === 0 ? 'p:' : 's:'
     const role = i === 0 ? 'primary:' : 'partner:'
-    for (const a of user.wealth.accounts) {
+    for (const a of wealth.accounts) {
       const ratio = (options.accountShares[role + a.id] ?? 100) / 100
       const p = a.ownedProperty
       merged.wealth.accounts.push({ ...a, id: prefix + a.id, name: `${i === 0 ? '본인' : '배우자'} · ${a.name}`, value: a.value * ratio,
@@ -79,7 +81,7 @@ export function projectPooledHousehold(primary: UserData, partner: UserData, opt
         } } : {}),
       })
     }
-    if (user.wealth.useLoans) for (const l of user.wealth.loans) merged.wealth.loans.push(loanScaled(l, prefix, (options.loanShares[role + l.id] ?? 100) / 100))
+    if (wealth.useLoans) for (const l of wealth.loans) merged.wealth.loans.push(loanScaled(l, prefix, (options.loanShares[role + l.id] ?? 100) / 100))
     return (currentOverrides(user).transactions ?? []).map(t => {
       const ratio = (options.accountShares[role + t.accountId] ?? 100) / 100
       return {

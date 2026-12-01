@@ -1,8 +1,7 @@
 import { useRef, useState } from 'react'
 import type { UserData } from '../domain/types'
 import { parseBenchmark, type Benchmark } from '../storage/benchmark'
-import { accountsToProfile } from '../engines/assets'
-import { calculateOverview } from '../engines/overview'
+import { resolveBalances } from '../engines/financialLedger'
 import { CheckField, MoneyField } from '../components/FinanceFields'
 import { money } from '../lib/format'
 import OfficialStatisticsPanel from './OfficialStatisticsPanel'
@@ -13,7 +12,8 @@ export default function BenchmarkPanel({ user }: { user: UserData }) {
   const [error, setError] = useState('')
   const [compatible, setCompatible] = useState(false)
   const [household, setHousehold] = useState<number | null>(null)
-  const own = calculateOverview(accountsToProfile(user.profile, user.wealth), user.records).netWorth
+  const balances = resolveBalances(user.profile, user.wealth)
+  const own = balances.assetMissing || balances.debtsIncomplete ? null : balances.netWorth
   const comparison = benchmark?.population === 'household' ? household : own
   return <section className="panel editor-panel"><h2>출처 있는 통계와 비교 · 사용자 검증 자료</h2>
     <OfficialStatisticsPanel onLoad={value => { setBenchmark(value); setCompatible(false); setHousehold(null); setError('') }} />

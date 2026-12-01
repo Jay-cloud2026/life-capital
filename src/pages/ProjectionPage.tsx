@@ -4,7 +4,7 @@ import type { UserData } from '../domain/types'
 import type { ProjectionSettings, WealthData } from '../domain/wealth'
 import { annualProjection, projectCurrent } from '../engines/projection'
 import { money } from '../lib/format'
-import { DecimalField, FinanceMetric, MoneyField, PrivacyCover, SelectField, TextField } from '../components/FinanceFields'
+import { DecimalField, FinanceMetric, MoneyField, PrivacyCover, TextField } from '../components/FinanceFields'
 import { validMonth } from '../storage/financeValidation'
 import { AdvancedSettings, SettingsEditor } from '../components/SettingsEditor'
 import EconomySettings from './EconomySettings'
@@ -41,13 +41,12 @@ export default function ProjectionPage({ user, hidden, onChange }: {
   return <div className="finance-workspace">
     {activeHousing && <p className="notice subtle">적용한 주거 전략: <strong>{activeHousing.name}</strong> · 가상 거래 {activeHousing.transactions.length}건</p>}
     <SettingsEditor title="미래의 계산 기준" startOpen={missingAssumptions} summary={<>
-      <p>{config.startMonth} 시작 · {config.months}개월 · {config.cashFlowMode === 'profile' ? '기본 정보의 월평균 수입·생활비' : '등록한 급여·지출 항목'} 사용</p>
+      <p>{config.startMonth} 시작 · {config.months}개월 · 홈과 같은 재무정보에서 출발합니다.</p>
       <p>연 급여 상승률 {config.salaryGrowthPercent === null ? '미입력' : `${config.salaryGrowthPercent}%`} · {last ? `${last.month} 예상 순자산 ${fmt(last.netWorth)}` : '필수 가정을 입력하면 예상 순자산을 표시합니다.'}</p>
     </>}>
     <div className="projection-config">
       <TextField label="시뮬레이션 시작 월" type="month" value={config.startMonth} onChange={v => { if (validMonth(v)) setConfig({ startMonth: v }) }} />
       <DecimalField label="시뮬레이션 기간" unit="개월" min={1} max={1200} value={config.months} onChange={v => { if (v !== null && Number.isInteger(v)) setConfig({ months: v }) }} />
-      <SelectField label="미래 현금흐름 기준" value={config.cashFlowMode} onChange={v => setConfig({ cashFlowMode: v as ProjectionSettings['cashFlowMode'] })}><option value="profile">기본 정보의 월평균 수입·생활비</option><option value="finance">급여·근무·성과급·부업·지출 설정</option></SelectField>
       <DecimalField label="연 기본 급여 상승률" min={-100} value={config.salaryGrowthPercent} onChange={v => setConfig({ salaryGrowthPercent: v })} hint="예: 매년 2% 인상 예상이면 2. 동결은 0." />
     </div>
     <EconomySettings config={config} onChange={setConfig} />

@@ -1,4 +1,4 @@
-import { economyFields, type EconomyRates, type WealthData } from '../domain/wealth'
+import { assetBuckets, economyFields, type EconomyRates, type WealthData } from '../domain/wealth'
 import { validDate, validMonth } from './financeValidation'
 import { sameOwnedUnit, shareOf, type OwnedProperty, type PropertyUse } from '../domain/ownedProperty'
 
@@ -94,6 +94,7 @@ export function parseWealth(raw: unknown): WealthData {
   const p = obj(w.projection)
   const result: WealthData = {
     useAccounts: bool(w.useAccounts), useLoans: bool(w.useLoans),
+    ...(Array.isArray(w.recordedAssetBuckets) ? { recordedAssetBuckets: [...new Set(w.recordedAssetBuckets.map(value => choice(value, assetBuckets)))] } : {}),
     accounts: list(w.accounts, 200, a => ({
       id: text(a.id), name: text(a.name),
       kind: choice(a.kind, ['cash', 'deposit', 'investment', 'pension', 'property', 'leaseDeposit', 'other']),

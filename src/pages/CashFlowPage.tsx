@@ -2,15 +2,14 @@ import { useMemo, useState } from 'react'
 import { Plus, Trash2 } from 'lucide-react'
 import type { CashRecord, FinanceData, FlowItem } from '../domain/finance'
 import type { UserData } from '../domain/types'
-import { calculateCashFlow, calculateFlow, calculateYear, flowApplies } from '../engines/cashflow'
+import { calculateFlow, flowApplies } from '../engines/cashflow'
 import { money } from '../lib/format'
 import { Modal } from '../components/Modal'
 import { AdvancedSettings } from '../components/SettingsEditor'
 import { CheckField, DecimalField, FinanceMetric, MoneyField, newId, PrivacyCover, SelectField, TextField, thisMonth } from '../components/FinanceFields'
 import { validDate, validMonth } from '../storage/financeValidation'
 import { currentOverrides, runProjection } from '../engines/projection'
-import { calculateLoanSchedule } from '../engines/loan'
-import { managedPropertyIds, portfolioOperating } from '../engines/ownedProperty'
+import { ledgerYear, usesExpenseItems } from '../engines/financialLedger'
 import type { ProjectionSettings } from '../domain/wealth'
 
 const categories = ['월세', '주거비', '관리비', '생활비', '식비', '통신비', '보험료', '교통비', '자동차', '여행', '쇼핑', '운동 및 취미', '구독', '경조사', '가족 지원', '급여', '성과급', '블로그', '협찬', '제휴 마케팅', '프리랜서', '배당', '예금 이자', '임대 수익', '기타']
@@ -34,31 +33,15 @@ export default function CashFlowPage({ user, hidden, onChange, onEditProfile }: 
   const [record, setRecord] = useState<RecordDraft | null>(null)
   const [error, setError] = useState('')
   const [remove, setRemove] = useState<{ kind: 'flow' | 'actual'; id: string } | null>(null)
-  const loanIds = wealth.useLoans ? new Set(wealth.loans.map(loan => loan.id)) : noLoans
-  const propertyIds = managedPropertyIds(wealth)
-  const year = calculateYear(finance, profile, Number(month.slice(0, 4)), economy, loanIds, propertyIds)
-  const plan = useMemo(() => hidden ? null : runProjection(
-    { ...user, wealth: { ...wealth, projection: { ...economy, cashFlowMode: 'finance' } } }, currentOverrides(user),
-  ), [hidden, user, wealth, economy])
-  const schedules = useMemo(() => !hidden && wealth.useLoans ? wealth.loans.map(calculateLoanSchedule) : [], [hidden, wealth])
-  const budgets = year.months.map(item => {
-    const forecast = plan?.rows.find(row => row.month === item.month)
-    const scheduled = schedules.flatMap(schedule => schedule.filter(row => row.month === item.month))
-    const interest = forecast?.interest ?? scheduled.reduce((sum, row) => sum + row.interest, 0)
-    const principal = forecast?.principalPaid ?? scheduled.reduce((sum, row) => sum + row.principal + row.extra, 0)
-    const costs = forecast ? forecast.loanFees + forecast.housingCosts : scheduled.reduce((sum, row) => sum + row.fee, 0)
-    const propertyOperating = portfolioOperating(wealth, item.month)
-    const expenseBase = forecast?.expenses ?? (item.expenses === null ? null : item.expenses + propertyOperating.costs)
-    const expenses = expenseBase === null ? null : expenseBase + interest + costs
-    const income = forecast?.income ?? (item.income === null ? null : item.income + propertyOperating.rent)
-    const surplus = income === null || expenses === null ? null : income - expenses - principal
-    return { month: item.month, forecast, interest, principal, costs, expenseBase, expenses, income, surplus,
-      rent: forecast?.propertyRent ?? propertyOperating.rent, propertyCosts: forecast?.propertyOperatingCosts ?? propertyOperating.costs,
-      deposit: forecast?.depositTransfer ?? propertyOperating.depositReturns }
-  })
-  const result = year.months[Number(month.slice(5)) - 1] ?? calculateCashFlow(finance, profile, month, economy, loanIds)
-  const { forecast, interest, principal, costs, expenseBase, expenses, income, surplus, rent, propertyCosts, deposit } = budgets[Number(month.slice(5)) - 1]
-  const savingRate = income !== null && income > 0 && expenses !== null ? (income - expenses) / income * 100 : null
+  const plan = useMemo(() => hidden ? null : runProjection(user, currentOverrides(user)), [hidden, user])
+  const yearNumber = Number(month.slice(0, 4))
+  const now = thisMonth()
+  const year = useMemo(() => ledgerYear(user, yearNumber, plan?.rows.filter(row => row.month > now)),
+    [user, yearNumber, plan, now])
+  const { months: budgets, loanIds, propertyIds } = year
+  const result = budgets[Number(month.slice(5)) - 1]
+  const { forecast, interest, principal, costs, expenseBase, expenses, income, surplus, rent, propertyCosts, deposit, savingRate } = result
+  const itemsUsed = usesExpenseItems(finance)
   const chartMaximum = Math.max(1, ...budgets.flatMap(item => [item.income ?? 0, item.expenses ?? 0]))
   const fmt = (value: number | null) => money(value, hidden)
   const records = finance.cashRecords.filter(r => r.date.slice(0, 7) === month).sort((a, b) => b.date.localeCompare(a.date))
@@ -93,23 +76,22 @@ export default function CashFlowPage({ user, hidden, onChange, onEditProfile }: 
       <div className="finance-metric"><span>예상 저축률</span><strong>{savingRate === null ? '미입력' : `${savingRate.toLocaleString('ko-KR', { maximumFractionDigits: 1 })}%`}</strong><small>소득에서 소비와 이자를 뺀 비율 · 원금 상환 포함</small></div>
     </div>
     {tab === 'plan' && <details className="panel editor-panel"><summary className="annual-summary">대출·주거·자산 이체 내역</summary>
-      <p className="small-note">{forecast ? '미래 자산의 대출과 적용 중인 주거 계획을 연결했습니다.' : '이 달의 통합 예측이 없어 현재 대출 약정표를 사용합니다. 예상 주거 거래는 포함되지 않습니다.'}</p>
+      <p className="small-note">{forecast ? '미래 자산의 대출과 적용 중인 가상 주거 계획을 연결했습니다.' : '현재 재무정보와 대출 약정표를 사용합니다. 가상 주거 거래는 포함되지 않습니다.'}</p>
       <p>대출 원금 {fmt(principal)} · 이자 {fmt(interest)} · 보증금 순이체 {fmt(deposit)}{forecast && ` · 저축·투자 이체 ${fmt(forecast.contributions)} · 주거 거래비용 ${fmt(forecast.housingCosts)}`}</p>
       {(rent > 0 || propertyCosts > 0) && <p>보유 부동산 월 임대료 {fmt(rent)} · 보유세 및 유지비 {fmt(propertyCosts)}</p>}
     </details>}
     <div className="notice subtle">급여·성과급은 급여 설정에서 자동으로 가져옵니다. 상세 지출에서 기존 원리금 항목을 등록한 대출에 연결하면 중복을 막을 수 있습니다. 기본 정보의 월평균 생활비는 원리금을 제외한 금액을 사용하세요.</div>
     {tab === 'plan' ? <>
       <section className="panel editor-panel"><div className="inline-heading"><div><h2>생활비 기준</h2><p className="small-note">기존 생활비와 상세 지출은 중복 합산하지 않습니다.</p></div></div>
-        <SelectField label="생활비 계산 기준" value={finance.expenseMode} onChange={expenseMode => onChange({ ...finance, expenseMode: expenseMode as FinanceData['expenseMode'] })}><option value="profile">기본 정보의 월평균 생활비만 사용</option><option value="items">아래 상세 지출 항목만 사용</option></SelectField>
-        <p className="input-summary">{finance.expenseMode === 'profile' ? '기본 정보의 월평균 생활비' : '선택 월의 상세 지출 합계'}<strong>{fmt(finance.expenseMode === 'profile' ? profile.monthlyExpenses : finance.flows.filter(f => f.kind === 'expense' && !loanIds.has(f.linkedLoanId ?? '') && !propertyIds.has(f.linkedPropertyId ?? '')).reduce((sum, f) => sum - calculateFlow(f, month, economy).cash, 0))}</strong></p>
-        {finance.expenseMode === 'profile' && <button className="button secondary" onClick={onEditProfile}>기본 정보의 생활비 수정</button>}
-        <p className="small-note">홈 반영 {finance.enabled ? '켜짐' : '꺼짐'} · 급여 및 근무의 급여 설정에서 변경합니다.</p>
+        <p className="input-summary">{itemsUsed ? '선택 월의 상세 지출 합계' : '기본 정보의 월평균 생활비'}<strong>{fmt(itemsUsed ? finance.flows.filter(f => f.kind === 'expense' && !loanIds.has(f.linkedLoanId ?? '') && !propertyIds.has(f.linkedPropertyId ?? '')).reduce((sum, f) => sum - calculateFlow(f, month, economy).cash, 0) : profile.monthlyExpenses)}</strong></p>
+        {!itemsUsed && <button className="button secondary" onClick={onEditProfile}>기본 정보의 생활비 수정</button>}
+        <p className="small-note">상세 생활비를 등록하면 기본 정보의 생활비를 대신합니다. 홈과 미래 자산에도 같은 기준을 사용합니다.</p>
       </section>
       <section className="panel editor-panel"><div className="inline-heading"><div><h2>추가 수입 및 부업</h2><p className="small-note">매출 − 운영 비용 − 직접 입력 세금. 현물과 현금을 구분합니다.</p></div><button className="button primary" onClick={() => createFlow('income')}><Plus size={15} />수입원 추가</button></div>
         <FlowTable kind="income" items={finance.flows} month={month} economy={economy} propertyIds={propertyIds} fmt={fmt} onEdit={item => { setError(''); setFlow({ ...item }) }} onRemove={id => setRemove({ kind: 'flow', id })} />
       </section>
       <section className="panel editor-panel"><div className="inline-heading"><div><h2>상세 지출</h2><p className="small-note">월간·연간 반복 및 일회성. 대출 원금·계좌 이체는 소비로 등록하지 마세요.</p></div><button className="button secondary" onClick={() => createFlow('expense')}><Plus size={15} />지출 추가</button></div>
-        {finance.expenseMode === 'profile' && <p className="notice">현재는 기본 정보 생활비를 사용합니다. 아래 지출은 저장만 되며 합계에 추가하지 않습니다.</p>}
+        {!itemsUsed && <p className="small-note">첫 상세 생활비를 등록하면 월평균 생활비 요약을 대체합니다. 기존 월평균 값은 기본 정보에 남습니다.</p>}
         <FlowTable kind="expense" items={finance.flows} month={month} economy={economy} loanIds={loanIds} propertyIds={propertyIds} fmt={fmt} onEdit={item => { setError(''); setFlow({ ...item }) }} onRemove={id => setRemove({ kind: 'flow', id })} />
       </section>
       <section className="panel editor-panel"><h2>{month.slice(0, 4)}년 예상 현금흐름</h2><p className="small-note">통합 예측이 가능한 달은 주거·대출 변화를 적용합니다. 그 외에는 현재 급여와 대출 약정표를 사용합니다.</p><div className="monthly-flow-chart" aria-label="연간 월별 예상 수입과 지출">
