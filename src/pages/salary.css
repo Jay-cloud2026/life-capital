@@ -1,0 +1,29 @@
+.salary-breakdown {
+  margin: 12px 0;
+}
+
+.salary-breakdown > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: start;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.salary-breakdown dd {
+  margin: 0;
+  text-align: right;
+}
+
+.salary-breakdown-item dt {
+  padding-inline-start: 0.75rem;
+}
+
+.strategy-split {
+  min-width: 0;
+  margin: 12px 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}

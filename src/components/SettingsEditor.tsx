@@ -21,8 +21,8 @@ export function SettingsEditor({ title, summary, children, startOpen = false }: 
   </section>
 }
 
-export function AdvancedSettings({ children, label }: { children: ReactNode; label?: string }) {
-  return <details className="advanced settings-advanced">
+export function AdvancedSettings({ children, label, startOpen }: { children: ReactNode; label?: string; startOpen?: boolean }) {
+  return <details className="advanced settings-advanced" open={startOpen}>
     <summary>{label ? `상세 설정 · ${label}` : '상세 설정'}</summary>
     <div className="settings-advanced-body">{children}</div>
   </details>

@@ -50,6 +50,9 @@ export function parseHousing(raw: unknown): HousingData {
   const strategies = h.strategies === undefined ? [] : parseHousingStrategies(h.strategies)
   const activeStrategyId = h.activeStrategyId === undefined || h.activeStrategyId === null ? null : str(h.activeStrategyId, 100)
   if (activeStrategyId && !strategies.some(s => s.id === activeStrategyId)) throw new Error('적용할 주거 전략을 찾을 수 없습니다.')
+  const purchaseAge = s.purchaseAge == null ? null : n(s.purchaseAge, 1, 120)
+  if (purchaseAge !== null && !Number.isInteger(purchaseAge)) throw new Error('매수 희망 나이는 정수로 입력하세요.')
+  const targetApartmentId = s.targetApartmentId == null ? null : str(s.targetApartmentId, 100)
   return {
     apartments, strategies, activeStrategyId, settings: {
       annualIncome: nullable(s.annualIncome), ltv: nullable(s.ltv, 0, 100), dsr: nullable(s.dsr, 0, 100), dti: nullable(s.dti, 0, 100),
@@ -58,6 +61,8 @@ export function parseHousing(raw: unknown): HousingData {
       acquisitionPercent: nullable(s.acquisitionPercent, 0, 100), brokerPercent: nullable(s.brokerPercent, 0, 10),
       fixedCosts: nullable(s.fixedCosts), reserve: nullable(s.reserve), liquidationCostPercent: nullable(s.liquidationCostPercent, 0, 100),
       ruleAsOf: str(s.ruleAsOf, 10), ruleSource: str(s.ruleSource),
+      ...(s.purchaseAge === undefined ? {} : { purchaseAge }),
+      ...(s.targetApartmentId === undefined ? {} : { targetApartmentId: targetApartmentId && seen.has(targetApartmentId) ? targetApartmentId : null }),
     },
   }
 }

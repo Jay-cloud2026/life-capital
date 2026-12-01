@@ -18,6 +18,7 @@ export interface HousingTransaction {
   reserve: number
   primaryResidence: boolean
   replacesMonthlyHousingCost: number
+  replacesExpenseId?: string | null
   monthlyHousingCost: number
   annualHousingCostGrowthPercent: number
 }
@@ -29,6 +30,7 @@ export interface HousingStrategy {
 export interface ResidenceCost {
   accountId: string
   replacement: number
+  replacesExpenseId?: string | null
   cost: number
   startMonth: string
   annualGrowthPercent: number

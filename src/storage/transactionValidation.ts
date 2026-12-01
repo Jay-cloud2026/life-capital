@@ -41,6 +41,7 @@ export function parseTransactions(raw: unknown): HousingTransaction[] {
       closeLoanIds: ids(t.closeLoanIds), fundingAccountIds: ids(t.fundingAccountIds),
       liquidationFeePercent: number(t.liquidationFeePercent, 0, 100, false), reserve: number(t.reserve),
       primaryResidence: t.primaryResidence, replacesMonthlyHousingCost: number(t.replacesMonthlyHousingCost),
+      ...(t.replacesExpenseId === undefined ? {} : { replacesExpenseId: t.replacesExpenseId === null ? null : text(t.replacesExpenseId) }),
       monthlyHousingCost: number(t.monthlyHousingCost),
       annualHousingCostGrowthPercent: number(t.annualHousingCostGrowthPercent, -99, 100, false),
     }

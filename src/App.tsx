@@ -119,7 +119,8 @@ export default function App() {
   }
   const p = user.profile
   const balanceProfile = accountsToProfile(p, user.wealth)
-  const cashFlow = calculateCashFlow(user.finance, p, localMonth())
+  const cashFlow = calculateCashFlow(user.finance, p, localMonth(), user.wealth.projection,
+    new Set(user.wealth.useLoans ? user.wealth.loans.map(loan => loan.id) : []))
   const yearFlow = calculateYear(user.finance, p, new Date().getFullYear())
   const overviewProfile = user.finance.enabled ? { ...balanceProfile, monthlyTakeHome: cashFlow.income, monthlyExpenses: cashFlow.expenses } : balanceProfile
   const summary = {
@@ -439,13 +440,13 @@ export default function App() {
         </>}
 
         {(pageId === 'salary' || pageId === 'cashflow') && <Suspense fallback={<BrandLoading />}>
-          {pageId === 'salary' ? <SalaryPage key={demo ? 'demo' : 'real'} finance={user.finance} profile={p} hidden={privacy} onChange={setFinance} onEditProfile={edit} /> : <CashFlowPage key={demo ? 'demo' : 'real'} finance={user.finance} profile={p} hidden={privacy} onChange={setFinance} onEditProfile={edit} />}
+          {pageId === 'salary' ? <SalaryPage key={demo ? 'demo' : 'real'} finance={user.finance} profile={p} hidden={privacy} onChange={setFinance} onEditProfile={edit} onGrowthSettings={() => navigate('projection')} /> : <CashFlowPage key={demo ? 'demo' : 'real'} user={user} hidden={privacy} onChange={setFinance} onEditProfile={edit} />}
         </Suspense>}
         {['assets', 'loans', 'projection'].includes(pageId) && <Suspense fallback={<BrandLoading />}>
           {pageId === 'assets' ? <AssetsPage key={demo ? 'demo' : 'real'} wealth={user.wealth} profile={p} hidden={privacy} onChange={setWealth} /> : pageId === 'loans' ? <LoansPage key={demo ? 'demo' : 'real'} wealth={user.wealth} hidden={privacy} onChange={setWealth} /> : <ProjectionPage key={demo ? 'demo' : 'real'} user={user} hidden={privacy} onChange={setWealth} />}
         </Suspense>}
         {['scenarios', 'goals', 'timeline'].includes(pageId) && <Suspense fallback={<BrandLoading />}>
-          {pageId === 'scenarios' ? <ScenariosPage key={demo ? 'demo' : 'real'} user={user} hidden={privacy} onChange={setSimulation} /> : pageId === 'goals' ? <GoalsPage key={demo ? 'demo' : 'real'} user={user} hidden={privacy} onChange={setSimulation} /> : <TimelinePage key={demo ? 'demo' : 'real'} user={user} hidden={privacy} onChange={setSimulation} />}
+          {pageId === 'scenarios' ? <ScenariosPage key={demo ? 'demo' : 'real'} user={user} hidden={privacy} onChange={setSimulation} /> : pageId === 'goals' ? <GoalsPage key={demo ? 'demo' : 'real'} user={user} hidden={privacy} onChange={setSimulation} onHousing={() => navigate('housing')} /> : <TimelinePage key={demo ? 'demo' : 'real'} user={user} hidden={privacy} onChange={setSimulation} />}
         </Suspense>}
         {['market', 'apartments', 'housing'].includes(pageId) && <Suspense fallback={<BrandLoading />}><RealEstatePage key={demo ? 'demo' : 'real'} mode={pageId as 'market' | 'apartments' | 'housing'} user={user} hidden={privacy} onChange={setSimulation} /></Suspense>}
         {pageId === 'freedom' && <Suspense fallback={<BrandLoading />}><AnalysisPage key={demo ? 'demo' : 'real'} user={user} hidden={privacy} onChange={setSimulation} /></Suspense>}

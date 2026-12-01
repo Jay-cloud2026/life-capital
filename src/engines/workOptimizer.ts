@@ -12,6 +12,7 @@ export function optimizeWork(settings: SalarySettings, capacities: WorkCapacity[
     if (seen.has(c.typeId) || !Number.isFinite(c.hours) || c.hours < 0 || c.hours > 744) errors.push('유형별 시간 한도·중복을 확인하세요.')
     seen.add(c.typeId)
     const type = settings.workTypes.find(t => t.id === c.typeId)
+    if (c.hours > 0 && type?.thresholdHours) errors.push(`${type.name}: 월 지급 기준시간이 있는 유형은 시간 배분 도구에서 지원하지 않습니다.`)
     const rate = type ? calculateWork(type, 1, settings).net : null
     if (c.hours > 0 && (rate === null || rate <= 0)) errors.push(`${type?.name ?? c.typeId}: 양수 세후 시급이 필요합니다.`)
     return { ...c, rate: rate ?? 0 }

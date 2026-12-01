@@ -5,8 +5,9 @@ import type { Apartment, HousingSettings } from '../domain/housing'
 import { officialSaleSource, type OfficialTrade } from '../domain/propertyMarket'
 import type { SimulationData } from '../domain/simulation'
 import { housingBudget, latestPrice, priceAt } from '../engines/housing'
-import { annuityPayment } from '../engines/loan'
-import { projectCurrent } from '../engines/projection'
+import { annuityPayment, calculateLoanSchedule } from '../engines/loan'
+import { currentOverrides, runProjection } from '../engines/projection'
+import { monthIndex, salaryBasis, shiftMonth } from '../engines/salary'
 import { money } from '../lib/format'
 import { CSV_HEADER, importPropertyCsv } from '../storage/propertyCsv'
 import { Modal } from '../components/Modal'
@@ -31,7 +32,7 @@ export default function RealEstatePage({ user, mode, hidden, onChange }: { user:
   const [error, setError] = useState('')
   const [removing, setRemoving] = useState<string | null>(null)
   const file = useRef<HTMLInputElement>(null)
-  const apartment = housing.apartments.find(a => a.id === selected) ?? housing.apartments[0]
+  const apartment = housing.apartments.find(a => a.id === selected) ?? housing.apartments.find(a => a.id === settings.targetApartmentId) ?? housing.apartments[0]
   const alternate = housing.apartments.find(a => a.id === comparisonId && a.id !== apartment?.id)
   const scenarios = [
     { id: 'down', label: '하락', rate: -3 },
@@ -41,14 +42,23 @@ export default function RealEstatePage({ user, mode, hidden, onChange }: { user:
     { id: 'custom', label: '직접 설정', rate: customGrowth },
   ]
   const activeScenario = scenarios.find(item => item.id === budgetScenario)!
-  const projection = useMemo(() => projectCurrent(user), [user])
-  const comparison = apartment ? projection.rows.map(r => {
+  const projection = useMemo(() => !hidden && mode === 'housing' ? runProjection(user, { ...currentOverrides(user), transactions: [] }) : null, [user, mode, hidden])
+  const comparison = apartment && projection ? projection.rows.map(r => {
     const price = priceAt(apartment, r.month, activeScenario.rate)
     const budget = price === null ? null : housingBudget(settings, r.housingEquity, r.income, r.expenses, price)
     return { row: r, price, budget }
   }) : []
   const firstPossible = comparison.find(c => c.budget?.feasible)
   const purchase = firstPossible?.budget
+  const targetMonth = settings.purchaseAge != null && user.profile.age !== null
+    ? shiftMonth(user.wealth.projection.startMonth, Math.max(0, settings.purchaseAge - user.profile.age) * 12) : null
+  const target = comparison.find(item => item.row.month === targetMonth)
+  const purchaseDates = [{ label: '시작 월말', item: comparison[0] }, ...(targetMonth ? [{ label: '희망 나이', item: target }] : [])]
+  const shortfall = (item: typeof target) => item?.budget?.requiredEquity != null
+    ? Math.max(0, item.budget.requiredEquity - item.row.housingEquity) : null
+  const monthsToTarget = targetMonth ? monthIndex(targetMonth) - monthIndex(user.wealth.projection.startMonth) + 1 : 0
+  const equityGap = shortfall(target)
+  const annualSalary = salaryBasis(user.finance.salary, user.profile).annual
   const fmt = (value: number | null) => money(value, hidden)
   const setHousing = (patch: Partial<typeof housing>) => onChange({ ...sim, housing: { ...housing, ...patch } })
   const setSetting = (patch: Partial<HousingSettings>) => setHousing({ settings: { ...settings, ...patch } })
@@ -127,16 +137,32 @@ export default function RealEstatePage({ user, mode, hidden, onChange }: { user:
         <DecimalField label="주택대출 연 금리" value={settings.annualRate} onChange={annualRate => setSetting({ annualRate })} />
         <DecimalField label="주택대출 기간" max={600} min={1} unit="개월" value={settings.months} onChange={v => { if (v !== null && Number.isInteger(v)) setSetting({ months: v }) }} />
       </div>
-      {user.profile.annualSalary !== null && <button type="button" className="button secondary" onClick={() => setSetting({ annualIncome: user.profile.annualSalary })}>기본 정보의 계약 연봉 가져오기</button>}
+       {annualSalary !== null && <button type="button" className="button secondary" onClick={() => setSetting({ annualIncome: Math.round(annualSalary) })}>등록한 계약 연봉 가져오기</button>}
       <AdvancedSettings label="소득 한도·기존 부채·취득비용"><div className="projection-config">
         {(['dsr', 'dti', 'stressRateAdd', 'acquisitionPercent', 'brokerPercent', 'liquidationCostPercent'] as const).map((key, i) => <DecimalField key={key} label={['DSR 가정', 'DTI 가정', '스트레스 금리 가산', '취득세 가정률', '중개 비용률', '금융자산 현금화 비용률'][i]} max={key === 'brokerPercent' ? 10 : 100} value={settings[key]} onChange={v => setSetting({ [key]: v })} />)}
         {(['annualExistingService', 'annualExistingMortgageService', 'annualOtherDebtInterest', 'fixedCosts', 'reserve'] as const).map((key, i) => <MoneyField key={key} label={['기존 전체 대출 연 원리금', '기존 주담대 연 원리금', '기타 대출 연 이자', '등기·이사·인테리어 등 고정 비용', '매수 후 유지할 비상금'][i]} value={settings[key]} onChange={v => setSetting({ [key]: v })} />)}
         <TextField label="규제 가정 기준일" type="date" value={settings.ruleAsOf} onChange={v => setSetting({ ruleAsOf: v })} /><TextField label="규제 가정 출처" value={settings.ruleSource} onChange={v => setSetting({ ruleSource: v })} />
-       </div><p className="small-note">미입력 규제·비용은 임의로 추정하지 않습니다. 적용할 비용·기존 채무가 없으면 0을 입력하세요. DSR은 총원리금, DTI는 기존 주담대 원리금과 기타 부채 이자를 차감합니다.</p></AdvancedSettings>
+        </div>
+        {user.wealth.useLoans && <button className="button secondary" type="button" onClick={() => {
+          const start = user.wealth.projection.startMonth
+          const total = user.wealth.loans.reduce((sum, loan) => sum + calculateLoanSchedule(loan)
+            .filter(row => row.month >= start && row.month < shiftMonth(start, 12)).reduce((annual, row) => annual + row.principal + row.interest, 0), 0)
+          setSetting({ annualExistingService: Math.round(total) })
+        }}>등록한 대출에서 12개월 약정 원리금 가져오기</button>}
+        <p className="small-note">미입력 규제·비용은 임의로 추정하지 않습니다. 적용할 비용·기존 채무가 없으면 0을 입력하세요. DSR은 총원리금, DTI는 기존 주담대 원리금과 기타 부채 이자를 차감합니다.</p></AdvancedSettings>
       </SettingsEditor>
-      {projection.errors.map(e => <div className="notice" key={e}>{e}</div>)}
+       {projection?.errors.map(e => <div className="notice" key={e}>{e}</div>)}
       <section className="panel editor-panel"><h2>내 자산 vs 관심 아파트</h2>
-        <p className="small-note">기초 연금·보유 부동산을 매수용 자산에 포함하지 않습니다. 미래 자산을 계산한 월만 비교합니다.</p>
+         <p className="small-note">주거 거래를 실행하기 전의 자산 경로를 기준으로 비교합니다. 출생월을 저장하지 않아 희망 나이는 시작 월부터 1년 단위로 환산합니다.</p>
+         <div className="form-grid">
+           <SelectField label="매수 목표 아파트" value={apartment?.id ?? ''} onChange={id => { if (setSetting({ targetApartmentId: id })) setSelected(id) }}>
+             {!housing.apartments.length && <option value="">관심 아파트에 먼저 저장하세요</option>}
+             {housing.apartments.map(item => <option key={item.id} value={item.id}>{item.name} · {item.area}㎡</option>)}
+           </SelectField>
+           <DecimalField label="매수 희망 나이" unit="세" min={1} max={120} value={settings.purchaseAge ?? null}
+             onChange={value => { if (value === null || Number.isInteger(value)) setSetting({ purchaseAge: value }) }}
+             hint={user.profile.age === null ? '기본 정보에 현재 나이를 입력해야 시점을 계산할 수 있습니다.' : '비우면 가장 빠른 예상 매수 시점만 표시합니다.'} />
+         </div>
         <SelectField label="구매 가능 시점을 비교할 가격 시나리오" value={budgetScenario} onChange={setBudgetScenario}>
           {scenarios.map(item => <option key={item.id} value={item.id}>{item.label}{item.rate === null ? ' (상승률 미입력)' : ` (${item.rate}%/년)`}</option>)}
         </SelectField>
@@ -148,7 +174,15 @@ export default function RealEstatePage({ user, mode, hidden, onChange }: { user:
               <div><span>예상 필요 대출</span><strong>{fmt(purchase.loanNeeded)}</strong></div>
               <div><span>예상 신규 월 상환액</span><strong>{fmt(purchase.monthlyPayment)}</strong></div>
             </>}
-          </div>
+           </div>
+           {targetMonth && <p className="small-note">희망 시점 {targetMonth}{target?.budget ? '' : '은 계산 구간 밖이거나 평가 가정이 부족합니다.'}</p>}
+           <div className="table-scroll"><table><thead><tr><th>매수 시점</th><th>예상 가격</th><th>필요 자기자본</th><th>예상 필요 대출</th><th>자기자본 부족</th></tr></thead><tbody>
+             {purchaseDates.map(({ label, item }) => <tr key={label}><td>{label}{item && <small className="cell-detail">{item.row.month}</small>}</td>
+               <td>{fmt(item?.price ?? null)}</td><td>{fmt(item?.budget?.requiredEquity ?? null)}</td>
+               <td>{fmt(item?.budget?.loanNeeded ?? null)}</td><td>{fmt(shortfall(item))}</td></tr>)}
+           </tbody></table></div>
+           {target?.budget && !target.budget.feasible && <p className="notice">희망 월에는 매수 조건을 충족하지 못합니다. 월 저축액을 높이거나 매수 시점을 늦추고, 주거 전략에서 월세 유지·전세 전환과 비교할 수 있습니다.</p>}
+           {equityGap !== null && equityGap > 0 && monthsToTarget > 0 && <p className="small-note">희망 월까지 월 <strong>{fmt(Math.ceil(equityGap / monthsToTarget))}</strong>을 더 모으면 현재 가정의 자기자본 차이를 메웁니다. 추가 저축의 수익과 대출 조건 변화는 이 금액에 포함하지 않았습니다.</p>}
           <div className="projection-chart"><Suspense fallback={<div className="chart-loading">구매 예산 비교 중…</div>}><ScenarioChart series={[
             { id: 'asset', name: '예상 매수용 자산', rows: comparison.map(c => ({ month: c.row.month, netWorth: c.row.housingEquity })) },
             { id: 'required', name: '필요 자기자본', rows: comparison.flatMap(c => c.budget?.requiredEquity != null ? [{ month: c.row.month, netWorth: c.budget.requiredEquity }] : []) },

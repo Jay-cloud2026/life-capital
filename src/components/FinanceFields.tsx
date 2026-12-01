@@ -2,13 +2,13 @@ import { useState, type ReactNode } from 'react'
 import { NumberInput } from './ProfileForm'
 import { money } from '../lib/format'
 
-export function DecimalField({ label, value, onChange, unit = '%', max = 100, min = 0 }: {
-  label: string; value: number | null; onChange: (value: number | null) => void; unit?: string; max?: number; min?: number
+export function DecimalField({ label, value, onChange, unit = '%', max = 100, min = 0, hint = '사용자 지정 기준' }: {
+  label: string; value: number | null; onChange: (value: number | null) => void; unit?: string; max?: number; min?: number; hint?: string
 }) {
   return <label className="field"><span>{label}</span><div className="input-wrap">
     <input aria-label={label} type="number" step="any" min={min} max={max} value={value ?? ''} placeholder="미입력"
       onChange={e => { const v = e.target.value === '' ? null : Number(e.target.value); if (v === null || Number.isFinite(v) && v >= min && v <= max) onChange(v) }} />
-    <span>{unit}</span></div><small>사용자 지정 기준</small></label>
+    <span>{unit}</span></div><small>{hint}</small></label>
 }
 
 export function MoneyField(props: { label: string; value: number | null; onChange: (value: number | null) => void; hint?: string }) {

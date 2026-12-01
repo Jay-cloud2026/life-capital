@@ -66,7 +66,6 @@ test('zero-rate loan and monthly projection preserve principal accounting', asyn
   await navigate(page, '미래 자산', isMobile)
   await expect(page.getByRole('button', { name: '설정 완료', exact: true })).toBeVisible()
   await page.getByText('상세 설정 · 물가·생활비·유지 현금', { exact: true }).click()
-  await page.getByText('상세 설정 · 급여 상승률', { exact: true }).click()
   await page.getByRole('spinbutton', { name: '시뮬레이션 기간', exact: true }).fill('12')
   for (const name of ['연 물가상승률', '연 기본 급여 상승률', '연 기본 생활비 상승률']) {
     await page.getByRole('spinbutton', { name, exact: true }).fill('0')

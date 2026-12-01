@@ -1,6 +1,6 @@
 import type { Profile } from './types'
 import type { FinanceData } from './finance'
-import type { WealthData } from './wealth'
+import type { EconomyRates, WealthData } from './wealth'
 import { createHousing, type HousingData } from './housing'
 import { createAnalysis, type AnalysisSettings } from './analysis'
 import type { HousingTransaction } from './transactions'
@@ -24,6 +24,21 @@ export interface ScenarioAdjustments {
   investmentReturnDelta: number
   extraRepayment: number
   loanId: string | null
+  economy?: EconomyRates
+  cashReserve?: number
+  allocation?: CashAllocation
+  housing?: { name: string; transactions: HousingTransaction[] }
+  events?: LifeEvent[]
+  stress?: AnalysisSettings['stress']
+}
+
+export interface AllocationSplit { saving: number; investment: number; debt: number }
+export interface CashAllocation {
+  monthly: AllocationSplit
+  bonus: AllocationSplit
+  depositId: string | null
+  investmentId: string | null
+  loanId: string | null
 }
 export interface Scenario {
   id: string
@@ -45,6 +60,7 @@ export interface Goal {
   basis: 'nominal' | 'real'
   maxMonthlyIncome: number
   priority: number
+  scenarioId?: string | null
 }
 export interface PredictionSnapshot {
   id: string

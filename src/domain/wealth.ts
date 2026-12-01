@@ -35,12 +35,27 @@ export interface Loan {
   prepaymentMode: 'reducePayment' | 'shortenTerm'
 }
 
+export const economyFields = {
+  inflation: { label: '물가 상승률', min: -50, max: 100 },
+  salary: { label: '급여 상승률', min: -100, max: 100 },
+  investment: { label: '투자 가격수익률', min: -100, max: 1000 },
+  property: { label: '부동산 가격 상승률', min: -100, max: 1000 },
+  rent: { label: '월세·주거비 상승률', min: -99, max: 100 },
+  deposit: { label: '예적금 금리', min: 0, max: 100 },
+  variableLoan: { label: '변동 대출 금리', min: 0, max: 100 },
+} as const
+export type EconomyRates = Partial<Record<keyof typeof economyFields, number>>
+
 export interface ProjectionSettings {
   startMonth: string
   months: number
   cashFlowMode: 'profile' | 'finance'
   inflationPercent: number | null
   salaryGrowthPercent: number | null
+  salaryChanges?: { id: string; month: string; kind: 'promotion' | 'job'; percent: number }[]
+  economy?: EconomyRates
+  economyYears?: { id: string; year: number; rates: EconomyRates }[]
+  expensesFollowInflation?: boolean
   expenseGrowthPercent: number | null
   cashReserve: number | null
 }

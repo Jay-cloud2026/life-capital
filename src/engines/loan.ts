@@ -43,7 +43,7 @@ export function createLoanState(loan: Loan): LoanState {
   }
 }
 
-export function loanDue(loan: Loan, previous: LoanState, month: string, rateDelta = 0): LoanDue {
+export function loanDue(loan: Loan, previous: LoanState, month: string, rateDelta = 0, variableRate?: number): LoanDue {
   const state = { ...previous }
   if (month < loan.firstPaymentMonth || state.balance <= 1e-7) {
     return { state, active: false, principal: 0, interest: 0, requestedExtra: 0 }
@@ -53,7 +53,7 @@ export function loanDue(loan: Loan, previous: LoanState, month: string, rateDelt
     for (const candidate of loan.rateChanges) {
       if (candidate.month <= month && (!change || candidate.month > change.month)) change = candidate
     }
-    const rate = Math.min(100, Math.max(0, (change?.annualRate ?? loan.annualRate) + rateDelta))
+    const rate = Math.min(100, Math.max(0, (variableRate ?? change?.annualRate ?? loan.annualRate) + rateDelta))
     if (rate !== state.rate) {
       state.rate = rate
       state.payment = annuityPayment(state.balance, rate, loan.remainingMonths - Math.max(state.elapsed, loan.graceMonths))

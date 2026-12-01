@@ -30,6 +30,8 @@ export interface HousingSettings {
   liquidationCostPercent: number | null
   ruleAsOf: string
   ruleSource: string
+  targetApartmentId?: string | null
+  purchaseAge?: number | null
 }
 export interface HousingData { apartments: Apartment[]; settings: HousingSettings; strategies: HousingStrategy[]; activeStrategyId: string | null }
 export function createHousing(): HousingData {

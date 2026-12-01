@@ -58,12 +58,17 @@ export function parseFinance(value: unknown): FinanceData {
     enabled: bool(f.enabled),
     expenseMode: option(f.expenseMode, ['profile', 'items']),
     salary: {
-      mode: option(s.mode, ['direct', 'gross', 'detailed']),
+      mode: option(s.mode, ['direct', 'gross', 'detailed', 'annual', 'monthly', 'hourly']),
+      ...(s.annualGross === undefined ? {} : { annualGross: nullable(s.annualGross) }),
+      ...(s.hourlySource === undefined ? {} : { hourlySource: option(s.hourlySource, ['direct', 'derived'] as const) }),
+      ...(s.includesWork === undefined ? {} : { includesWork: bool(s.includesWork) }),
+      ...(s.applyRules === undefined ? {} : { applyRules: bool(s.applyRules) }),
       monthlyGross: nullable(s.monthlyGross), baseSalary: nullable(s.baseSalary),
       ordinaryWage: nullable(s.ordinaryWage), ordinaryHourly: nullable(s.ordinaryHourly),
       standardHours: nullable(s.standardHours, 744, false),
       monthlyDeductions: nullable(s.monthlyDeductions),
-      deductionMode: option(s.deductionMode, ['total', 'items']),
+      deductionMode: option(s.deductionMode, ['total', 'items', 'percent']),
+      ...(s.deductionPercent === undefined ? {} : { deductionPercent: nullable(s.deductionPercent, 100, false) }),
       deductionItems: list(s.deductionItems, 100, d => ({ id: text(d.id), name: text(d.name), amount: nullable(d.amount) })),
       extraDeductionPercent: nullable(s.extraDeductionPercent, 100, false),
       directIncludesExtras: bool(s.directIncludesExtras),
@@ -73,12 +78,16 @@ export function parseFinance(value: unknown): FinanceData {
         id: text(r.id), name: text(r.name), basis: option(r.basis, ['fixed', 'hourly', 'basePercent', 'annualPercent']),
         value: nullable(r.value, r.basis === 'basePercent' || r.basis === 'annualPercent' ? 10000 : 1e14, r.basis === 'fixed' || r.basis === 'hourly'),
         hours: nullable(r.hours, 744, false), taxFree: bool(r.taxFree),
+        ...(r.includedInBase === undefined ? {} : { includedInBase: bool(r.includedInBase) }),
+        ...(r.growsWithSalary === undefined ? {} : { growsWithSalary: bool(r.growsWithSalary) }),
       })),
       workTypes: list(s.workTypes, 50, t => ({
         id: text(t.id), name: text(t.name), hourlyBase: nullable(t.hourlyBase),
         premiumPercent: nullable(t.premiumPercent, 1000, false),
         overlapPercent: num(t.overlapPercent, 1000, 0, false), stackPremiums: bool(t.stackPremiums),
         legalPremiumPercent: nullable(t.legalPremiumPercent, 1000, false),
+        ...(t.thresholdHours === undefined ? {} : { thresholdHours: num(t.thresholdHours, 744, 0, false) }),
+        ...(t.premiumOnly === undefined ? {} : { premiumOnly: bool(t.premiumOnly) }),
       })),
       workEntries: list(s.workEntries, 5000, e => ({
         id: text(e.id), date: date(e.date), typeId: text(e.typeId), hours: num(e.hours, 24, 0.01, false), payMonth: month(e.payMonth),
@@ -91,6 +100,7 @@ export function parseFinance(value: unknown): FinanceData {
         optimistic: nullable(b.optimistic, b.basis === 'fixed' ? 1e14 : 10000, b.basis === 'fixed'),
         withholdingPercent: nullable(b.withholdingPercent, 100, false),
         probabilityPercent: nullable(b.probabilityPercent, 100, false), confirmed: bool(b.confirmed),
+        ...(b.includedInBase === undefined ? {} : { includedInBase: bool(b.includedInBase) }),
       })),
     },
     flows: list(f.flows, 2000, i => ({
@@ -100,13 +110,36 @@ export function parseFinance(value: unknown): FinanceData {
       frequency: option(i.frequency, ['monthly', 'yearly', 'once']),
       startMonth: month(i.startMonth), endMonth: i.endMonth === null ? null : month(i.endMonth),
       annualGrowthPercent: num(i.annualGrowthPercent, 1000, -99, false),
+      ...(i.growthSource === undefined ? {} : { growthSource: option(i.growthSource, ['custom', 'inflation', 'rent'] as const) }),
+      ...(i.startDate === undefined ? {} : { startDate: date(i.startDate) }),
+      ...(i.endDate === undefined ? {} : { endDate: i.endDate === null ? null : date(i.endDate) }),
+      ...(i.linkedLoanId === undefined ? {} : { linkedLoanId: i.linkedLoanId === null ? null : text(i.linkedLoanId) }),
     })),
     cashRecords: list(f.cashRecords, 5000, r => ({
       id: text(r.id), date: date(r.date), kind: option(r.kind, ['income', 'expense']), category: text(r.category),
       amount: num(r.amount), note: text(r.note, 300),
+      ...(r.transfer === undefined ? {} : { transfer: option(r.transfer, ['principal', 'deposit', 'saving', 'investment'] as const) }),
     })),
   }
   const types = new Set(result.salary.workTypes.map(t => t.id))
+  if (s.monthlyWork !== undefined) {
+    if (!Array.isArray(s.monthlyWork) || s.monthlyWork.length > 1200) throw new Error('월별 근무 기록 개수 제한을 초과했습니다.')
+    const months = new Set<string>()
+    result.salary.monthlyWork = s.monthlyWork.map(value => {
+      const raw = obj(value)
+      const key = month(raw.month)
+      if (months.has(key)) throw new Error('같은 월의 근무 합계를 중복 등록할 수 없습니다.')
+      months.add(key)
+      const extra = Object.fromEntries(Object.entries(obj(raw.extra)).map(([id, value]) => {
+        if (!types.has(id)) throw new Error('근무 유형을 찾을 수 없습니다.')
+        return [id, num(value, 744, 0, false)]
+      }))
+      const regularHours = nullable(raw.regularHours, 744, false)
+      const total = Object.values(extra).reduce((sum, value) => sum + value, regularHours ?? 0)
+      if (total > 744 + 1e-8) throw new Error('월 근무시간 합계는 744시간을 넘을 수 없습니다.')
+      return { month: key, regularHours, extra }
+    })
+  }
   const hours = new Map<string, number>()
   for (const e of result.salary.workEntries) {
     if (!types.has(e.typeId)) throw new Error('근무 유형을 찾을 수 없습니다.')
@@ -116,6 +149,10 @@ export function parseFinance(value: unknown): FinanceData {
   }
   for (const item of result.flows) {
     if (item.endMonth && item.endMonth < item.startMonth) throw new Error('종료 월이 시작 월보다 빠릅니다.')
+    if (item.startDate && item.startDate.slice(0, 7) !== item.startMonth ||
+      item.endDate && (item.endDate.slice(0, 7) !== item.endMonth || item.startDate && item.endDate < item.startDate)) {
+      throw new Error('지급 시작일과 종료일을 확인하세요.')
+    }
   }
   return result
 }

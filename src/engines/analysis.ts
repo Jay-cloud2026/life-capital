@@ -1,4 +1,7 @@
 import type { UserData } from '../domain/types'
+import type { AnalysisSettings } from '../domain/analysis'
+import type { LifeEvent } from '../domain/simulation'
+import type { EconomyRates } from '../domain/wealth'
 import { accountsToProfile } from './assets'
 import { calculateCashFlow } from './cashflow'
 import { calculateLoanSchedule } from './loan'
@@ -25,16 +28,17 @@ export function runRetirement(user: UserData) {
 
 export function runStress(user: UserData) {
   const working = structuredClone(user)
-  const s = user.simulation.analysis.stress
+  const { events, transactions } = currentOverrides(working)
+  const shock = applyStress(working, user.simulation.analysis.stress, events ?? [])
+  return { immediateLoss: shock.immediateLoss, baseline: projectCurrent(user), stressed: runProjection(working, { transactions, events: shock.events, rateDelta: shock.rateDelta }) }
+}
+
+export function applyStress(working: Pick<UserData, 'finance' | 'wealth'>, s: AnalysisSettings['stress'], existingEvents: LifeEvent[]) {
   let immediateLoss = 0
   for (const asset of working.wealth.accounts) {
     const shock = asset.kind === 'investment' ? s.investmentShockPercent : asset.kind === 'property' ? s.propertyShockPercent : 0
     const loss = -asset.value * shock / 100
     immediateLoss += loss; asset.value -= loss
-  }
-  for (const loan of working.wealth.loans) {
-    loan.annualRate += s.loanRateDelta
-    loan.rateChanges = loan.rateChanges.map(r => ({ ...r, annualRate: r.annualRate + s.loanRateDelta }))
   }
   if (s.bonusCancelled) working.finance.salary.bonuses = []
   working.finance.flows = working.finance.flows.map(f => f.kind === 'income' && !f.inKind
@@ -42,17 +46,24 @@ export function runStress(user: UserData) {
     : f.kind === 'expense' ? { ...f, annualGrowthPercent: f.annualGrowthPercent + s.inflationDelta } : f)
   if (working.wealth.projection.inflationPercent !== null) working.wealth.projection.inflationPercent += s.inflationDelta
   if (working.wealth.projection.expenseGrowthPercent !== null) working.wealth.projection.expenseGrowthPercent += s.inflationDelta
-  const events = user.simulation.applyEvents ? structuredClone(user.simulation.events) : []
-  const start = user.wealth.projection.startMonth
+  const config = working.wealth.projection
+  const inflate = (rates: EconomyRates): EconomyRates => ({
+    ...rates, ...(rates.inflation === undefined ? {} : { inflation: rates.inflation + s.inflationDelta }),
+  })
+  if (config.economy) config.economy = inflate(config.economy)
+  if (config.economyYears) config.economyYears = config.economyYears.map(year => ({ ...year, rates: inflate(year.rates) }))
+  const events = [...existingEvents]
+  const start = config.startMonth
   if (s.incomePauseMonths > 0) events.push({ id: 'stress-pause', name: '소득 중단 가정', category: '스트레스', startMonth: start, endMonth: shiftMonth(start, s.incomePauseMonths - 1), kind: 'pauseSalary', frequency: 'monthly', amount: 0, direction: 'increase' })
   if (s.oneOffExpense > 0) events.push({ id: 'stress-cost', name: '목돈 지출 가정', category: '스트레스', startMonth: start, endMonth: null, kind: 'expense', frequency: 'once', amount: s.oneOffExpense, direction: 'increase' })
-  return { immediateLoss, baseline: projectCurrent(user), stressed: runProjection(working, { ...currentOverrides(working), events }) }
+  return { immediateLoss, events, rateDelta: s.loanRateDelta }
 }
 
 export function financialHealth(user: UserData) {
   const p = accountsToProfile(user.profile, user.wealth)
   const month = user.wealth.projection.startMonth
-  const cf = calculateCashFlow(user.finance, p, month)
+  const cf = calculateCashFlow(user.finance, p, month, user.wealth.projection,
+    new Set(user.wealth.useLoans ? user.wealth.loans.map(loan => loan.id) : []))
   const effective = user.finance.enabled ? { ...p, monthlyTakeHome: cf.income, monthlyExpenses: cf.expenses } : p
   const summary = calculateOverview(effective, user.records)
   const service = user.wealth.useLoans ? user.wealth.loans.reduce((sum, l) => sum + (calculateLoanSchedule(l).find(r => r.month === month)?.payment ?? 0), 0) : p.debt === 0 ? 0 : null

@@ -37,6 +37,7 @@ export function optimizeSchedule(settings: SalarySettings, fixed: WorkSlot[], ca
     const day = Math.floor(from / DAY)
     const weekday = (new Date(day * DAY * 60000).getUTCDay() + 6) % 7
     const type = settings.workTypes.find(t => t.id === slot.typeId)
+    if (candidate && type?.thresholdHours) throw new Error('월 지급 기준시간이 있는 유형은 일정 탐색에서 지원하지 않습니다.')
     const net = candidate && type ? calculateWork(type, hours, settings).net : 0
     if (candidate && (!type || net === null || net <= 0)) throw new Error('후보 근무에는 양수 세후 수당을 계산할 수 있는 유형이 필요합니다.')
     return { ...slot, from, to, day, week: day - weekday, hours, net: net ?? 0 }

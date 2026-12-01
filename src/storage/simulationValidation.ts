@@ -2,7 +2,7 @@ import type { LifeEvent, Scenario, SimulationBase, SimulationData } from '../dom
 import { parseFinance } from './financeValidation'
 import { validMonth } from './financeValidation'
 import { parseProfile } from './profileValidation'
-import { parseWealth } from './wealthValidation'
+import { parseEconomy, parseWealth } from './wealthValidation'
 import { createHousing } from '../domain/housing'
 import { createAnalysis } from '../domain/analysis'
 import { parseHousing } from './housingValidation'
@@ -69,8 +69,27 @@ function parseScenario(r: Record<string, unknown>): Scenario {
       workTypeId: a.workTypeId === null ? null : text(a.workTypeId),
       investmentReturnDelta: num(a.investmentReturnDelta, -100, 100, false),
       extraRepayment: num(a.extraRepayment, 0, 1e9), loanId: a.loanId === null ? null : text(a.loanId),
+      ...(a.economy === undefined ? {} : { economy: parseEconomy(a.economy) }),
+      ...(a.cashReserve === undefined ? {} : { cashReserve: num(a.cashReserve) }),
+      ...(a.allocation === undefined ? {} : { allocation: parseAllocation(a.allocation) }),
+      ...(a.events === undefined ? {} : { events: list(a.events, 500, parseEvent) }),
+      ...(a.stress === undefined ? {} : { stress: parseStress(a.stress) }),
+      ...(a.housing === undefined ? {} : { housing: { name: text(obj(a.housing).name), transactions: parseTransactions(obj(a.housing).transactions) } }),
     },
   }
+}
+function parseAllocation(value: unknown) {
+  const raw = obj(value)
+  function split(input: unknown) {
+    const row = obj(input)
+    const saving = num(row.saving, 0, 100, false)
+    const investment = num(row.investment, 0, 100, false)
+    const debt = num(row.debt, 0, 100, false)
+    if (saving + investment + debt > 100 + 1e-8) throw new Error('저축·투자·상환 비중은 합계 100% 이하여야 합니다.')
+    return { saving, investment, debt }
+  }
+  const id = (value: unknown) => value === null ? null : text(value)
+  return { monthly: split(raw.monthly), bonus: split(raw.bonus), depositId: id(raw.depositId), investmentId: id(raw.investmentId), loanId: id(raw.loanId) }
 }
 export function parseSimulation(raw: unknown): SimulationData {
   const s = obj(raw)
@@ -90,6 +109,7 @@ export function parseSimulation(raw: unknown): SimulationData {
     goals: list(s.goals, 20, g => ({
       id: text(g.id), name: text(g.name), target: num(g.target), targetMonth: month(g.targetMonth),
       basis: choice(g.basis, ['nominal', 'real']), maxMonthlyIncome: num(g.maxMonthlyIncome, 0, 1e9), priority: num(g.priority, 1, 100),
+      ...(g.scenarioId === undefined ? {} : { scenarioId: g.scenarioId === null ? null : text(g.scenarioId) }),
     })),
     snapshots: list(s.snapshots, 10, p => {
       const createdAt = text(p.createdAt, 40)
@@ -112,10 +132,9 @@ export function parseSimulation(raw: unknown): SimulationData {
 }
 
 function parseAnalysis(raw: unknown) {
-  const a = obj(raw); const s = obj(a.stress)
+  const a = obj(raw)
   const mc = a.monteCarlo === undefined ? null : obj(a.monteCarlo)
   const optional = (v: unknown, min = 0, max = 1e14) => v === null ? null : num(v, min, max, false)
-  if (typeof s.bonusCancelled !== 'boolean') throw new Error('성과급 중단 선택값을 확인하세요.')
   return {
     monteCarlo: mc === null ? createMonteCarlo() : {
       distribution: mc.distribution === undefined ? 'lognormal' : choice(mc.distribution, ['lognormal', 'bootstrap']),
@@ -144,12 +163,18 @@ function parseAnalysis(raw: unknown) {
     retirementReturnPercent: optional(a.retirementReturnPercent, -100, 100),
     retirementInflationPercent: optional(a.retirementInflationPercent, -50, 100),
     liquidationFeePercent: optional(a.liquidationFeePercent, 0, 100),
-    stress: {
-      incomePauseMonths: num(s.incomePauseMonths, 0, 1200), bonusCancelled: s.bonusCancelled,
-      investmentShockPercent: num(s.investmentShockPercent, -100, 0, false),
-      propertyShockPercent: num(s.propertyShockPercent, -100, 0, false),
-      loanRateDelta: num(s.loanRateDelta, 0, 100, false), oneOffExpense: num(s.oneOffExpense),
-      inflationDelta: num(s.inflationDelta, 0, 100, false), sideIncomeCutPercent: num(s.sideIncomeCutPercent, 0, 100, false),
-    },
+    stress: parseStress(a.stress),
+  }
+}
+
+function parseStress(raw: unknown) {
+  const s = obj(raw)
+  if (typeof s.bonusCancelled !== 'boolean') throw new Error('성과급 중단 선택값을 확인하세요.')
+  return {
+    incomePauseMonths: num(s.incomePauseMonths, 0, 1200), bonusCancelled: s.bonusCancelled,
+    investmentShockPercent: num(s.investmentShockPercent, -100, 0, false),
+    propertyShockPercent: num(s.propertyShockPercent, -100, 0, false),
+    loanRateDelta: num(s.loanRateDelta, 0, 100, false), oneOffExpense: num(s.oneOffExpense),
+    inflationDelta: num(s.inflationDelta, 0, 100, false), sideIncomeCutPercent: num(s.sideIncomeCutPercent, 0, 100, false),
   }
 }

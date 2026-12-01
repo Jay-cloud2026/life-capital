@@ -1,4 +1,4 @@
-export type SalaryMode = 'direct' | 'gross' | 'detailed'
+export type SalaryMode = 'direct' | 'gross' | 'detailed' | 'annual' | 'monthly' | 'hourly'
 export type RuleBasis = 'fixed' | 'hourly' | 'basePercent' | 'annualPercent'
 export type BonusScenario = 'conservative' | 'neutral' | 'optimistic'
 
@@ -9,6 +9,8 @@ export interface PayRule {
   value: number | null
   hours: number | null
   taxFree: boolean
+  includedInBase?: boolean
+  growsWithSalary?: boolean
 }
 
 export interface WorkType {
@@ -19,6 +21,14 @@ export interface WorkType {
   overlapPercent: number
   stackPremiums: boolean
   legalPremiumPercent: number | null
+  thresholdHours?: number
+  premiumOnly?: boolean
+}
+
+export interface MonthlyWork {
+  month: string
+  regularHours: number | null
+  extra: Record<string, number>
 }
 
 export interface WorkEntry {
@@ -40,25 +50,32 @@ export interface Bonus {
   withholdingPercent: number | null
   probabilityPercent: number | null
   confirmed: boolean
+  includedInBase?: boolean
 }
 
 export interface SalarySettings {
   mode: SalaryMode
   monthlyGross: number | null
+  annualGross?: number | null
+  hourlySource?: 'direct' | 'derived'
   baseSalary: number | null
   ordinaryWage: number | null
   ordinaryHourly: number | null
   standardHours: number | null
   monthlyDeductions: number | null
-  deductionMode: 'total' | 'items'
+  deductionMode: 'total' | 'items' | 'percent'
+  deductionPercent?: number | null
   deductionItems: { id: string; name: string; amount: number | null }[]
   extraDeductionPercent: number | null
   directIncludesExtras: boolean
+  includesWork?: boolean
+  applyRules?: boolean
   monthlyWorkLimit: number | null
   bonusScenario: BonusScenario
   rules: PayRule[]
   workTypes: WorkType[]
   workEntries: WorkEntry[]
+  monthlyWork?: MonthlyWork[]
   bonuses: Bonus[]
 }
 
@@ -77,6 +94,10 @@ export interface FlowItem {
   startMonth: string
   endMonth: string | null
   annualGrowthPercent: number
+  growthSource?: 'custom' | 'inflation' | 'rent'
+  startDate?: string
+  endDate?: string | null
+  linkedLoanId?: string | null
 }
 
 export interface CashRecord {
@@ -86,6 +107,7 @@ export interface CashRecord {
   category: string
   amount: number
   note: string
+  transfer?: 'principal' | 'deposit' | 'saving' | 'investment'
 }
 
 export interface FinanceData {

@@ -1,10 +1,11 @@
 import type { UserData } from '../domain/types'
-import type { LifeEvent } from '../domain/simulation'
+import type { CashAllocation, LifeEvent } from '../domain/simulation'
 import type { HousingTransaction, ResidenceCost } from '../domain/transactions'
 import { summarizeAccounts, assetMonth, unlocked } from './assets'
-import { calculateCashFlow } from './cashflow'
+import { calculateCashFlow, calculateFlow } from './cashflow'
 import { createLoanState, loanDue, settleLoan } from './loan'
-import { calculateWork, monthIndex, shiftMonth } from './salary'
+import { additionalWorkHours, calculateWork, monthIndex, shiftMonth } from './salary'
+import { growthBetween, ratesForYear } from './economy'
 import { applyHousingTransactions, moveCash as cashMove, type TransactionContext } from './transactions'
 
 export interface ProjectionOverrides {
@@ -14,6 +15,8 @@ export interface ProjectionOverrides {
   workTypeId?: string | null
   events?: LifeEvent[]
   transactions?: HousingTransaction[]
+  allocation?: CashAllocation
+  rateDelta?: number
   /** Explicit precomputed household flows; transfers/borrowing remain in the shared ledger. */
   monthlyCashFlows?: { income: number; expenses: number }[]
   paths?: {
@@ -56,9 +59,12 @@ export interface ProjectionRow {
   debt: number
   netWorth: number
   realNetWorth: number
+  realIncome: number
   liquidAssets: number
   housingEquity: number
   housingCosts: number
+  depositTransfer: number
+  loanFees: number
 }
 export interface ProjectionResult {
   rows: ProjectionRow[]
@@ -70,15 +76,23 @@ export interface ProjectionResult {
 export function runProjection(user: Pick<UserData, 'wealth' | 'profile' | 'finance'>, overrides: ProjectionOverrides = {}): ProjectionResult {
   const { wealth, profile, finance } = user
   const config = wealth.projection
+  const allocation = overrides.allocation
   const errors: string[] = []
   if (overrides.monthlyCashFlows && (overrides.monthlyCashFlows.length !== config.months || overrides.monthlyCashFlows.some(f => !Number.isFinite(f.income) || !Number.isFinite(f.expenses) || Math.abs(f.income) > 1e14 || f.expenses < 0 || f.expenses > 1e14))) errors.push('공동 원장의 월별 현금흐름을 확인하세요.')
   if (!wealth.useAccounts) errors.push('자산 및 투자에서 계정 기반 자산을 선택하세요. 기존 요약 자산은 자동으로 더하지 않습니다.')
   if (!wealth.accounts.some(a => a.kind === 'cash')) errors.push('0원이라도 현금·입출금 계정이 하나 필요합니다.')
   if (!wealth.useLoans && profile.debt !== 0) errors.push('보유 부채가 있거나 미입력입니다. 대출 상세 계산을 켜고 상환 조건을 등록하거나, 부채가 없으면 기본 정보에 0원을 입력하세요.')
-  if ([config.inflationPercent, config.salaryGrowthPercent, config.expenseGrowthPercent, config.cashReserve].some(v => v === null)) {
+  if (allocation) {
+    if ((allocation.monthly.saving > 0 || allocation.bonus.saving > 0) && !wealth.accounts.some(account => account.kind === 'deposit' && account.id === allocation.depositId)) errors.push('저축을 배분할 예적금 계정을 선택하세요.')
+    if ((allocation.monthly.investment > 0 || allocation.bonus.investment > 0) && !wealth.accounts.some(account => account.kind === 'investment' && account.id === allocation.investmentId)) errors.push('투자를 배분할 투자 계정을 선택하세요.')
+    if ((allocation.monthly.debt > 0 || allocation.bonus.debt > 0) &&
+      !(wealth.useLoans && wealth.loans.some(loan => loan.id === allocation.loanId) || overrides.transactions?.some(t => t.newLoan?.id === allocation.loanId))) errors.push('여유 자금으로 조기 상환할 대출을 선택하세요.')
+  }
+  if ([config.inflationPercent, config.salaryGrowthPercent, config.expensesFollowInflation ? 0 : config.expenseGrowthPercent, config.cashReserve].some(v => v === null)) {
     errors.push('물가·급여·생활비 상승률과 유지할 현금을 입력하세요. 변화가 없다는 가정은 0을 명시합니다.')
   }
   let loans = wealth.useLoans ? structuredClone(wealth.loans) : []
+  const linkedLoans = new Set(loans.map(loan => loan.id))
   if (loans.some(l => l.balance > 0 && l.firstPaymentMonth < config.startMonth)) errors.push('대출 첫 상환월이 시뮬레이션 시작월보다 이전입니다. 시작 월 기준 잔액과 첫 상환월을 맞춰 주세요.')
   const result: ProjectionResult = { rows: [], opening: null, errors, failure: null }
   if (errors.length) return result
@@ -90,10 +104,24 @@ export function runProjection(user: Pick<UserData, 'wealth' | 'profile' | 'finan
   let cumulativeGain = 0
   let residence: ResidenceCost | null = null
   let propertyLoans: Record<string, string[]> = {}
+  let promotionFactor = 1
+  const promotionFactors = new Map<string, number>()
+  for (const change of config.salaryChanges ?? []) {
+    promotionFactors.set(change.month, (promotionFactors.get(change.month) ?? 1) * (1 + change.percent / 100))
+  }
+  const years = new Map(config.economyYears?.map(entry => [entry.year, entry.rates]))
+  const inflation = (year: number) => years.get(year)?.inflation ?? config.economy?.inflation ?? config.inflationPercent!
+  const salaryGrowth = (year: number) => years.get(year)?.salary ?? config.economy?.salary ?? config.salaryGrowthPercent!
+  const baseYear = Number(config.startMonth.slice(0, 4))
   for (let i = 0; i < config.months; i++) {
     const month = shiftMonth(config.startMonth, i)
-    const salaryFactor = (1 + config.salaryGrowthPercent! / 100) ** (i / 12)
-    const expenseFactor = (1 + config.expenseGrowthPercent! / 100) ** (i / 12)
+    const rates = ratesForYear(config, Number(month.slice(0, 4)))
+    promotionFactor *= promotionFactors.get(month) ?? 1
+    const salaryFactor = promotionFactor * (years.size ? growthBetween(config.startMonth, month, salaryGrowth) : (1 + salaryGrowth(baseYear) / 100) ** (i / 12))
+    const priceIndex = years.size ? growthBetween(config.startMonth, shiftMonth(month, 1), inflation) : (1 + inflation(baseYear) / 100) ** ((i + 1) / 12)
+    const expenseFactor = config.expensesFollowInflation
+      ? years.size ? growthBetween(config.startMonth, month, inflation) : (1 + inflation(baseYear) / 100) ** (i / 12)
+      : (1 + config.expenseGrowthPercent! / 100) ** (i / 12)
     const scaled = (value: number | null) => value === null ? null : value * salaryFactor
     const futureProfile = {
       ...profile, monthlyTakeHome: scaled(profile.monthlyTakeHome), annualSalary: scaled(profile.annualSalary),
@@ -103,14 +131,16 @@ export function runProjection(user: Pick<UserData, 'wealth' | 'profile' | 'finan
       ...finance, salary: {
         ...finance.salary,
         monthlyGross: scaled(finance.salary.monthlyGross), baseSalary: scaled(finance.salary.baseSalary),
+        ...(finance.salary.annualGross === undefined ? {} : { annualGross: scaled(finance.salary.annualGross) }),
         ordinaryWage: scaled(finance.salary.ordinaryWage), ordinaryHourly: scaled(finance.salary.ordinaryHourly),
         monthlyDeductions: scaled(finance.salary.monthlyDeductions),
         deductionItems: finance.salary.deductionItems.map(d => ({ ...d, amount: scaled(d.amount) })),
-        rules: finance.salary.rules.map(r => ({ ...r, value: r.basis === 'fixed' || r.basis === 'hourly' ? scaled(r.value) : r.value })),
+        rules: finance.salary.rules.map(r => ({ ...r, value: (r.basis === 'fixed' || r.basis === 'hourly') && r.growsWithSalary !== false ? scaled(r.value) : r.value })),
         workTypes: finance.salary.workTypes.map(t => ({ ...t, hourlyBase: scaled(t.hourlyBase) })),
       },
     }
     const path = overrides.paths?.[i]
+    const rateDelta = (path?.rateDelta ?? 0) + (overrides.rateDelta ?? 0)
     if (path) {
       futureFinance.salary.bonuses = futureFinance.salary.bonuses.map(b => Object.hasOwn(path.bonusValues, b.id) && !b.confirmed
         ? { ...b, conservative: path.bonusValues[b.id], neutral: path.bonusValues[b.id], optimistic: path.bonusValues[b.id] } : b)
@@ -120,14 +150,14 @@ export function runProjection(user: Pick<UserData, 'wealth' | 'profile' | 'finan
     if (retired || activeEvents.some(e => e.kind === 'pauseSalary')) {
       futureProfile.monthlyTakeHome = 0; futureProfile.annualSalary = 0
       futureFinance.salary = {
-        ...futureFinance.salary, monthlyGross: 0, baseSalary: 0, ordinaryWage: 0, ordinaryHourly: 0,
+        ...futureFinance.salary, monthlyGross: 0, annualGross: 0, baseSalary: 0, ordinaryWage: 0, ordinaryHourly: 0,
         monthlyDeductions: 0, deductionMode: 'total',
         deductionItems: futureFinance.salary.deductionItems.map(d => ({ ...d, amount: 0 })),
         rules: futureFinance.salary.rules.map(r => ({ ...r, value: 0 })),
         workTypes: futureFinance.salary.workTypes.map(t => ({ ...t, hourlyBase: 0 })),
       }
     }
-    const cf = calculateCashFlow(futureFinance, futureProfile, month)
+    const cf = calculateCashFlow(futureFinance, futureProfile, month, config, linkedLoans)
     let income = config.cashFlowMode === 'finance' ? cf.income : futureProfile.monthlyTakeHome
     let expenses = config.cashFlowMode === 'finance' ? cf.expenses : futureProfile.monthlyExpenses
     if (retired) {
@@ -152,14 +182,20 @@ export function runProjection(user: Pick<UserData, 'wealth' | 'profile' | 'finan
     expenses = Math.max(0, expenses)
     if ((overrides.additionalWorkHours ?? 0) > 0) {
       const type = futureFinance.salary.workTypes.find(t => t.id === overrides.workTypeId)
-      const extraNet = type ? calculateWork(type, overrides.additionalWorkHours!, futureFinance.salary).net : null
+      const settings = futureFinance.salary
+      const included = config.cashFlowMode === 'finance' && (settings.includesWork || settings.mode === 'direct' && settings.directIncludesExtras)
+      const extraNet = included ? 0 : type
+        ? calculateWork(type, additionalWorkHours(settings, type, month, overrides.additionalWorkHours!), settings).net : null
       if (extraNet === null) { result.errors.push('추가 근무 전략의 시급·가산·공제 또는 근무 유형이 미입력입니다.'); break }
       income += extraNet
     }
     if (overrides.monthlyCashFlows) ({ income, expenses } = overrides.monthlyCashFlows[i])
     const nextAccounts = accounts.map(a => ({ ...a }))
     const growth = accounts.map(a => {
-      const baseDefinition = retired && (a.kind === 'investment' || a.kind === 'pension') ? { ...a, annualReturnPercent: retired.annualReturn } : a
+      const kindRate = a.kind === 'investment' || a.kind === 'pension' ? rates.investment
+        : a.kind === 'deposit' ? rates.deposit : a.kind === 'property' ? rates.property : undefined
+      const annualReturnPercent = retired && (a.kind === 'investment' || a.kind === 'pension') ? retired.annualReturn : kindRate ?? a.annualReturnPercent
+      const baseDefinition = { ...a, annualReturnPercent }
       const definition = a.kind === 'investment' || a.kind === 'pension' ? {
         ...baseDefinition, annualDistributionPercent: baseDefinition.annualDistributionPercent * (path?.distributionMultiplier ?? 1),
         // Hypothetical policy tax/fee override applies only to ordinary investment accounts.
@@ -179,17 +215,21 @@ export function runProjection(user: Pick<UserData, 'wealth' | 'profile' | 'finan
       accounts: nextAccounts, loans: [...loans], states: states.map(s => ({ ...s })),
       residence: residence ? { ...residence } : null,
       propertyLoans: structuredClone(propertyLoans),
-      rateDelta: path?.rateDelta ?? 0,
+      rateDelta,
+      variableRate: rates.variableLoan,
     }
     const trades = applyHousingTransactions(context, overrides.transactions ?? [], month)
     if (trades.error) { result.errors.push(`${month}: ${trades.error}`); break }
     if (trades.shortfall > 0) { result.failure = { month, shortfall: trades.shortfall, reason: 'cash' }; break }
     if (context.residence) {
       const r = context.residence
-      const factor = (1 + r.annualGrowthPercent / 100) ** ((monthIndex(month) - monthIndex(r.startMonth)) / 12)
-      expenses = Math.max(0, expenses - r.replacement * factor + r.cost * factor)
+      const factor = growthBetween(r.startMonth, month, year => ratesForYear(config, year).rent ?? r.annualGrowthPercent)
+      const linked = config.cashFlowMode === 'finance' && finance.expenseMode === 'items' && !retired && !overrides.monthlyCashFlows
+        ? finance.flows.find(flow => flow.id === r.replacesExpenseId && flow.kind === 'expense' && !flow.linkedLoanId) : undefined
+      const replacement = r.replacesExpenseId ? linked ? -calculateFlow(linked, month, config).cash : 0 : r.replacement * factor
+      expenses = Math.max(0, expenses - replacement) + r.cost * factor
     }
-    const dues = context.loans.map((loan, index) => loanDue(loan, context.states[index], month, path?.rateDelta ?? 0))
+    const dues = context.loans.map((loan, index) => loanDue(loan, context.states[index], month, rateDelta, rates.variableLoan))
     const mandatory = dues.reduce((sum, d) => sum + d.principal + d.interest, 0)
     let liquidationFees = 0
     const negativeIncome = Math.max(0, -income)
@@ -217,9 +257,21 @@ export function runProjection(user: Pick<UserData, 'wealth' | 'profile' | 'finan
     let loanFees = trades.loanFees
     let principalPaid = trades.principal
     let interest = trades.interest
+    // Only this month's available surplus is distributed; opening balances fund the reserve.
+    const allocatable = allocation
+      ? Math.max(0, Math.min(wallet - config.cashReserve!, income + distributions - expenses - mandatory - (trades.costs ?? 0)))
+      : 0
+    const bonusCash = config.cashFlowMode === 'finance' && !overrides.monthlyCashFlows ? cf.salary.addedBonusNet ?? 0 : 0
+    const bonusBudget = Math.min(allocatable, bonusCash)
+    const monthlyBudget = allocatable - bonusBudget
+    const share = (key: 'saving' | 'investment' | 'debt') => allocation
+      ? (monthlyBudget * allocation.monthly[key] + bonusBudget * allocation.bonus[key]) / 100
+      : 0
     const nextStates = context.loans.map((loan, index) => {
       const extraBudget = Math.max(0, wallet - config.cashReserve!)
-      const settlement = settleLoan(loan, dues[index], month, extraBudget)
+      const debtBudget = loan.id === allocation?.loanId ? share('debt') : 0
+      const due = allocation ? { ...dues[index], requestedExtra: debtBudget } : dues[index]
+      const settlement = settleLoan(loan, due, month, allocation ? Math.min(extraBudget, debtBudget) : extraBudget)
       cashMove(nextAccounts, -settlement.row.extra - settlement.row.fee)
       wallet -= settlement.row.extra + settlement.row.fee
       loanFees += settlement.row.fee
@@ -231,20 +283,22 @@ export function runProjection(user: Pick<UserData, 'wealth' | 'profile' | 'finan
     let unfundedContributions = 0
     // User's account order determines allocation priority; no borrowing to invest.
     for (const account of nextAccounts) {
-      if (account.kind === 'cash' || retired || account.monthlyContribution === 0) continue
+      const target = allocation ? account.id === allocation.depositId ? share('saving')
+        : account.id === allocation.investmentId ? share('investment') : 0 : account.monthlyContribution
+      if (account.kind === 'cash' || retired || target === 0) continue
       const budget = Math.max(0, wallet - config.cashReserve!)
-      const contribution = Math.min(account.monthlyContribution, budget)
+      const contribution = Math.min(target, budget)
       cashMove(nextAccounts, -contribution)
       wallet -= contribution
       account.value += contribution
       if (account.principal !== null) account.principal += contribution
       contributions += contribution
-      unfundedContributions += account.monthlyContribution - contribution
+      unfundedContributions += target - contribution
     }
     const totals = summarizeAccounts(nextAccounts, month)
     const closingDebt = nextStates.reduce((sum, s) => sum + s.balance, 0)
     const netWorth = totals.total - closingDebt
-    const realNetWorth = netWorth / (1 + config.inflationPercent! / 100) ** ((i + 1) / 12)
+    const realNetWorth = netWorth / priceIndex
     if (![totals.total, closingDebt, netWorth, realNetWorth].every(v => Number.isFinite(v) && Math.abs(v) <= 1e15)) {
       result.failure = { month, shortfall: 0, reason: 'limit' }
       break
@@ -259,8 +313,11 @@ export function runProjection(user: Pick<UserData, 'wealth' | 'profile' | 'finan
       cash: totals.cash, assets: totals.total, financialAssets: totals.financial, propertyAssets: totals.property,
       debt: closingDebt, netWorth,
       realNetWorth,
+      realIncome: income / priceIndex,
       liquidAssets: totals.liquid, housingEquity: totals.housingEquity,
       housingCosts: trades.costs,
+      depositTransfer: trades.depositTransfer ?? 0,
+      loanFees,
     })
     accounts = nextAccounts; states = nextStates; loans = context.loans
     residence = context.residence; propertyLoans = context.propertyLoans

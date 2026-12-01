@@ -23,11 +23,12 @@ export interface TransactionContext {
   residence: ResidenceCost | null
   propertyLoans: Record<string, string[]>
   rateDelta?: number
+  variableRate?: number
 }
 
 /** Mutates only the caller's uncommitted monthly copy. A failure rolls back the entire month. */
 export function applyHousingTransactions(ctx: TransactionContext, transactions: HousingTransaction[], month: string) {
-  let gain = 0; let interest = 0; let principal = 0; let loanFees = 0; let costs = 0
+  let gain = 0; let interest = 0; let principal = 0; let loanFees = 0; let costs = 0; let depositTransfer = 0
   function fund(required: number, t: HousingTransaction) {
     const feeRate = t.liquidationFeePercent / 100
     for (const id of t.fundingAccountIds) {
@@ -58,6 +59,7 @@ export function applyHousingTransactions(ctx: TransactionContext, transactions: 
       const failure = fund(t.price + t.costs + t.reserve, t)
       if (failure) return { gain, interest, principal, loanFees, costs, ...failure }
       moveCash(ctx.accounts, -t.price - t.costs)
+      if (t.kind === 'leaseIn') depositTransfer += t.price
       ctx.accounts.push({
         id: t.accountId, name: t.name, kind: t.kind === 'buy' ? 'property' : 'leaseDeposit',
         value: t.price, principal: t.price + t.costs, monthlyContribution: 0,
@@ -66,7 +68,8 @@ export function applyHousingTransactions(ctx: TransactionContext, transactions: 
         liquid: false, availableFrom: null, housingEligible: false,
       })
       gain -= t.costs; costs += t.costs
-      if (t.primaryResidence) ctx.residence = { accountId: t.accountId, replacement: t.replacesMonthlyHousingCost, cost: t.monthlyHousingCost, startMonth: month, annualGrowthPercent: t.annualHousingCostGrowthPercent }
+      if (t.primaryResidence) ctx.residence = { accountId: t.accountId, replacement: t.replacesMonthlyHousingCost, replacesExpenseId: t.replacesExpenseId,
+        cost: t.monthlyHousingCost, startMonth: month, annualGrowthPercent: t.annualHousingCostGrowthPercent }
     } else {
       if (!existing || existing.kind !== (t.kind === 'sell' ? 'property' : 'leaseDeposit')) return { gain, interest, principal, loanFees, costs, error: '매도/보증금 반환 대상 자산을 찾을 수 없습니다.', shortfall: 0 }
       const price = t.price ?? existing.value
@@ -76,7 +79,7 @@ export function applyHousingTransactions(ctx: TransactionContext, transactions: 
       for (const id of ids) {
         const index = ctx.loans.findIndex(l => l.id === id)
         if (index < 0) return { gain, interest, principal, loanFees, costs, error: '매도 시 상환할 대출 ID를 찾을 수 없습니다.', shortfall: 0 }
-        const due = loanDue(ctx.loans[index], ctx.states[index], month, ctx.rateDelta ?? 0)
+        const due = loanDue(ctx.loans[index], ctx.states[index], month, ctx.rateDelta ?? 0, ctx.variableRate)
         const balance = ctx.states[index].balance
         const fee = balance * ctx.loans[index].prepaymentFeePercent / 100
         const closingInterest = due.interest
@@ -89,6 +92,7 @@ export function applyHousingTransactions(ctx: TransactionContext, transactions: 
         if (failure) return { gain, interest, principal, loanFees, costs, ...failure }
       }
       moveCash(ctx.accounts, cashDelta)
+      if (t.kind === 'leaseOut') depositTransfer -= price
       for (const c of closures) {
         ctx.states[c.index] = { ...ctx.states[c.index], balance: 0 }
         interest += c.interest; principal += c.balance; loanFees += c.fee
@@ -100,5 +104,5 @@ export function applyHousingTransactions(ctx: TransactionContext, transactions: 
       if (ctx.residence?.accountId === t.accountId) ctx.residence = null
     }
   }
-  return { gain, interest, principal, loanFees, costs, error: null, shortfall: 0 }
+  return { gain, interest, principal, loanFees, costs, depositTransfer, error: null, shortfall: 0 }
 }

@@ -1,4 +1,4 @@
-import type { WealthData } from '../domain/wealth'
+import { economyFields, type EconomyRates, type WealthData } from '../domain/wealth'
 import { validMonth } from './financeValidation'
 
 function obj(raw: unknown): Record<string, unknown> {
@@ -17,6 +17,11 @@ function optional(raw: unknown, min = 0, max = 1e14) { return raw === null ? nul
 function bool(raw: unknown): boolean {
   if (typeof raw !== 'boolean') throw new Error('자산·대출 선택값이 올바르지 않습니다.')
   return raw
+}
+export function parseEconomy(raw: unknown): EconomyRates {
+  const value = obj(raw)
+  return Object.fromEntries(Object.entries(economyFields).flatMap(([key, field]) =>
+    value[key] === undefined ? [] : [[key, number(value[key], field.min, field.max)]]))
 }
 function choice<T extends string>(raw: unknown, options: readonly T[]): T {
   if (!options.includes(raw as T)) throw new Error('지원하지 않는 자산·대출 방식입니다.')
@@ -74,10 +79,21 @@ export function parseWealth(raw: unknown): WealthData {
       cashFlowMode: choice(p.cashFlowMode, ['profile', 'finance']),
       inflationPercent: optional(p.inflationPercent, -50, 100),
       salaryGrowthPercent: optional(p.salaryGrowthPercent, -100, 100),
+      ...(p.salaryChanges === undefined ? {} : { salaryChanges: list(p.salaryChanges, 100, c => ({
+        id: text(c.id), month: month(c.month), kind: choice(c.kind, ['promotion', 'job'] as const),
+        percent: number(c.percent, -100, 100),
+      })) }),
+      ...(p.economy === undefined ? {} : { economy: parseEconomy(p.economy) }),
+      ...(p.economyYears === undefined ? {} : { economyYears: list(p.economyYears, 100, y => ({
+        id: text(y.id), year: number(y.year, 1900, 9999, true), rates: parseEconomy(y.rates),
+      })) }),
+      ...(p.expensesFollowInflation === undefined ? {} : { expensesFollowInflation: bool(p.expensesFollowInflation) }),
       expenseGrowthPercent: optional(p.expenseGrowthPercent, -100, 100),
       cashReserve: optional(p.cashReserve),
     },
   }
+  const economyYears = result.projection.economyYears ?? []
+  if (new Set(economyYears.map(y => y.year)).size !== economyYears.length) throw new Error('경제 가정은 연도별로 하나만 등록할 수 있습니다.')
   for (const account of result.accounts) {
     if (account.kind === 'cash' && (!account.liquid || account.availableFrom !== null || account.monthlyContribution !== 0)) {
       throw new Error('현금 계정은 즉시 사용 가능해야 하며 추가 납입은 다른 계정으로 설정합니다.')
