@@ -31,6 +31,13 @@
 .market-transactions { list-style: none; margin: 12px 0; padding: 0; }
 .market-transaction { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); align-items: center; gap: 12px; padding: 12px 0; border-top: 1px solid var(--line); }
 .market-transaction > div:last-child { text-align: right; }
+.market-transaction:has(> .favorite-heart) { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) 44px; gap: 8px; }
+.market-transaction > div:nth-child(2) { text-align: right; }
+.favorite-heart { min-width: 44px; min-height: 44px; }
+.favorite-heart.is-saved { color: var(--chart-primary); }
+.property-row.watchlist-card { display: block; }
+.watchlist-card .market-stats small { display: block; color: var(--secondary); }
+.watchlist [aria-label="선택한 관심 아파트 실거래"] { scroll-margin-top: 90px; }
 .market-transaction p, .market-stats dt { color: var(--secondary); font-size: 12px; line-height: 1.6; }
 .market-transaction .market-apartment { min-height: 34px; text-align: left; font-size: 15px; font-weight: 650; }
 .market-transaction .market-apartment[aria-pressed="true"] { text-decoration: underline; text-underline-offset: 3px; }

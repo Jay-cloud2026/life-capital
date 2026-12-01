@@ -4,8 +4,8 @@ import type { UserData } from '../domain/types'
 import type { SimulationData } from '../domain/simulation'
 import type { HousingStrategy, HousingTransaction } from '../domain/transactions'
 import type { Loan } from '../domain/wealth'
-import { officialSaleSource } from '../domain/propertyMarket'
-import { latestPrice } from '../engines/housing'
+import { favoriteObservations, favoriteReference, favoriteSalePrice } from '../lib/propertyFavorites'
+import { readPropertyCache } from '../lib/propertyApi'
 import { currentOverrides, runProjection } from '../engines/projection'
 import { shiftMonth } from '../engines/salary'
 import { money } from '../lib/format'
@@ -82,10 +82,13 @@ export default function HousingStrategiesPanel({ user, onChange }: { user: UserD
     return { ...current, accountId, name: current.name || account?.name || '',
       ...(current.kind === 'sell' && property ? { costs: property.saleCosts, saleTax: property.saleTax } : {}) }
   }
-  const officialQuotes = housing.apartments.flatMap(apartment => {
-    const point = latestPrice({ ...apartment, prices: apartment.prices.filter(price => price.source === officialSaleSource) })
-    return point ? [{ apartment, point }] : []
-  })
+  const officialQuotes = useMemo(() => {
+    const cache = readPropertyCache()
+    return housing.apartments.flatMap(apartment => {
+      const point = favoriteSalePrice(apartment, favoriteObservations(favoriteReference(apartment), cache), true)
+      return point ? [{ apartment, point }] : []
+    })
+  }, [housing.apartments])
   return <div className="finance-workspace">
     <section className="panel editor-panel"><div className="inline-heading"><div><h2>주거 전략 · 매수와 갈아타기</h2><p className="small-note">같은 출발 자산·기간으로 월세/전세·지금/나중 매수·단계별 매도 후 매수를 비교합니다. 실제 계정은 수정하지 않습니다.</p></div><button className="button primary" disabled={strategies.length >= 20} onClick={() => setStrategyDraft({ id: newId(), name: '' })}><Plus size={15} />주거 전략 추가</button></div>
       <SelectField label="미래 자산에 적용할 주거 전략" value={housing.activeStrategyId ?? ''} onChange={v => updateHousing({ activeStrategyId: v || null })}><option value="">적용 안 함 (거래 없는 기준)</option>{strategies.map(s => <option value={s.id} key={s.id}>{s.name}</option>)}</SelectField>

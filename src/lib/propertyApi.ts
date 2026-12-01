@@ -1,9 +1,13 @@
-import type { OfficialTrade, PropertyPage, PropertyQuery } from '../domain/propertyMarket'
+import { apartmentKey, mergeObservations, observeApartment, tenureMatches } from '../domain/propertyMarket'
+import type { ApartmentObservation, ApartmentReference, OfficialTrade, PropertyPage, PropertyQuery } from '../domain/propertyMarket'
 import { propertyApiEndpoint } from './deployment'
 
 const cacheKey = 'aftr:public-property:v2'
 const inFlight = new Map<string, Promise<PropertyPage>>()
 const connectionKey = 'aftr:property-connection:v1'
+export const propertyBatchLimit = 12
+let lastRequest = 0
+const wait = (ms: number) => new Promise<void>(resolve => window.setTimeout(resolve, ms))
 export const configuredPropertyEndpoint = () => propertyApiEndpoint(window.location.origin, import.meta.env.VITE_PROPERTY_API_URL)
 
 type ConnectionStatus = {
@@ -59,20 +63,72 @@ export function readPropertyCache() {
   try {
     const data = JSON.parse(localStorage.getItem(cacheKey) ?? 'null')
     const pages = Array.isArray(data?.pages) ? (data.pages as PropertyPage[]).slice(0, 48).filter(validPage) : []
-    return { pages, area: typeof data?.area === 'string' ? data.area as string : '' }
-  } catch { return { pages: [], area: '' } }
+    const favorites = Object.fromEntries(Object.entries(data?.favorites ?? {}).slice(0, 100).flatMap(([key, value]) => {
+      if (!Array.isArray(value) || key.length > 500) return []
+      return [[key, (value as ApartmentObservation[]).slice(0, 18).filter(item =>
+        item && (item.kind === 'trade' || item.kind === 'rent') && /^(19|20)\d{2}(0[1-9]|1[0-2])$/.test(item.month)
+        && Number.isFinite(Date.parse(item.fetchedAt)) && typeof item.complete === 'boolean' && Array.isArray(item.rows)
+        && item.rows.length <= 24 && item.rows.every(row => validRow(row) && row.date.slice(0, 7).replace('-', '') === item.month))]]
+    }))
+    return { pages, area: typeof data?.area === 'string' ? data.area as string : '', favorites }
+  } catch { return { pages: [], area: '', favorites: {} as Record<string, ApartmentObservation[]> } }
 }
 
-export function cachePropertyPage(page: PropertyPage, area: string, pages: PropertyPage[]) {
-  const next = [page, ...pages.filter(other => queryKey(other) !== queryKey(page) && (
+function replacePage(page: PropertyPage, pages: PropertyPage[]) {
+  return [page, ...pages.filter(other => queryKey(other) !== queryKey(page) && (
     page.page !== 1 || other.kind !== page.kind || other.region !== page.region || other.month !== page.month
-    || other.totalCount === page.totalCount))].slice(0, 48)
-  try { localStorage.setItem(cacheKey, JSON.stringify({ pages: next, area })) } catch { /* Private mode or full storage. */ }
-  return next
+    || other.totalCount === page.totalCount))]
+}
+
+function writePropertyCache(cache: ReturnType<typeof readPropertyCache>) {
+  try { localStorage.setItem(cacheKey, JSON.stringify(cache)) } catch { /* Private mode or full storage. */ }
+}
+
+export function cachePropertyPage(page: PropertyPage, area?: string, fallback?: PropertyPage[]) {
+  const cache = readPropertyCache()
+  const pages = replacePage(page, fallback ?? cache.pages).slice(0, 48)
+  writePropertyCache({ ...cache, pages, area: area ?? cache.area })
+  return pages
+}
+
+export function cacheFavoriteTrades(references: ApartmentReference[], pages: PropertyPage[]) {
+  const cache = readPropertyCache()
+  const favorites = new Map(Object.entries(cache.favorites))
+  for (const reference of references) {
+    const key = apartmentKey(reference)
+    const observed = observeApartment(pages, reference)
+    if (!observed.length) continue
+    const combined = mergeObservations(favorites.get(key) ?? [], observed)
+      .sort((a, b) => b.month.localeCompare(a.month))
+    // Keep compact last-known data even after district pages leave the 48-page cache.
+    const remaining = { trade: 12, jeonse: 12, monthly: 12 }
+    const empty = { trade: 3, rent: 3 }
+    const retained = combined.flatMap(item => {
+      if (!item.rows.length) return empty[item.kind]-- > 0 ? [item] : []
+      const rows = [...item.rows].sort((a, b) => b.date.localeCompare(a.date)).filter(row => {
+        const kind = row.monthlyRent === null ? 'trade' : tenureMatches(row, 'jeonse') ? 'jeonse' : 'monthly'
+        return remaining[kind]-- > 0
+      })
+      return rows.length ? [{ ...item, rows, complete: item.complete && rows.length === item.rows.length }] : []
+    }).slice(0, 18)
+    favorites.delete(key)
+    favorites.set(key, retained)
+  }
+  const recent = new Set(references.map(apartmentKey))
+  const entries = [...favorites]
+  writePropertyCache({ ...cache, favorites: Object.fromEntries([
+    ...entries.filter(([key]) => recent.has(key)), ...entries.filter(([key]) => !recent.has(key)),
+  ].slice(0, 100)) })
 }
 
 export class PropertyApiError extends Error {
   constructor(message: string, readonly status: number, readonly code: string, readonly upstream: string, readonly retryAfter = 0) { super(message) }
+}
+
+export function propertyLoadError(error: unknown) {
+  return error instanceof PropertyApiError && error.status === 429
+    ? '요청이 많습니다. 잠시 후 계속 불러올 수 있습니다.'
+    : '거래 자료를 더 가져오지 못했습니다. 잠시 후 다시 시도하세요.'
 }
 
 export function fetchPropertyPage(endpoint: string, query: PropertyQuery) {
@@ -107,4 +163,45 @@ export function fetchPropertyPage(endpoint: string, query: PropertyQuery) {
   }).finally(() => inFlight.delete(url.href))
   inFlight.set(url.href, pending)
   return pending
+}
+
+async function requestPage(endpoint: string, query: PropertyQuery, signal: AbortSignal) {
+  // Reserve the next slot before waiting so concurrent screens share the same pace.
+  const start = Math.max(Date.now(), lastRequest + 1300)
+  lastRequest = start
+  if (start > Date.now()) await wait(start - Date.now())
+  if (signal.aborted) return null
+  return fetchPropertyPage(endpoint, query)
+}
+
+export async function loadPropertyBatch({ endpoint, signal, pages, next, onPage, area, limit = propertyBatchLimit, retry = true }: {
+  endpoint: string; signal: AbortSignal; pages: PropertyPage[]
+  next: (pages: PropertyPage[], requested: ReadonlySet<string>) => PropertyQuery | null
+  onPage: (pages: PropertyPage[], page: PropertyPage) => void
+  area?: string; limit?: number; retry?: boolean
+}) {
+  const requested = new Set<string>()
+  let requests = 0
+  let retried = false
+  while (!signal.aborted && requests < limit) {
+    const query = next(pages, requested)
+    if (!query) return
+    const key = queryKey(query)
+    if (requested.has(key)) throw new Error('조회 도중 공개 자료가 갱신됐습니다. 최근 자료를 갱신한 뒤 다시 불러오세요.')
+    requested.add(key)
+    requests++
+    const page = await requestPage(endpoint, query, signal).catch(async error => {
+      if (!retry || retried || requests >= limit || !(error instanceof PropertyApiError) || error.status !== 429
+        || error.retryAfter < 1 || error.retryAfter > 3) throw error
+      retried = true
+      requests++
+      await wait(error.retryAfter * 1000 + 300)
+      return requestPage(endpoint, query, signal)
+    })
+    if (!page) return
+    cachePropertyPage(page, area)
+    if (signal.aborted) return
+    pages = replacePage(page, pages)
+    onPage(pages, page)
+  }
 }

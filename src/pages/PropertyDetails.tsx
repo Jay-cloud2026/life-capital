@@ -1,51 +1,47 @@
 import { lazy, Suspense } from 'react'
-import { completePropertyMonth, priceChanges, summarizePrices, tenureMatches, tradeGroup } from '../domain/propertyMarket'
-import type { OfficialTrade, PropertyPage, PropertyTenure } from '../domain/propertyMarket'
+import { observedTrades, priceChanges, propertyMonthLabel, summarizePrices, tenureMatches } from '../domain/propertyMarket'
+import type { ApartmentObservation, OfficialTrade, PropertyTenure } from '../domain/propertyMarket'
 import { money } from '../lib/format'
+import FavoriteHeart from './FavoriteHeart'
 
 const ScenarioChart = lazy(() => import('../components/ScenarioChart'))
-const monthLabel = (month: string) => `${month.slice(0, 4)}-${month.slice(4)}`
 const percent = (value: number) => `${value > 0 ? '+' : ''}${value.toFixed(1)}%`
 
-export default function PropertyDetails({ selected, tenure, pages, months, onSave, onOwn }: {
-  selected: OfficialTrade; tenure: PropertyTenure; pages: PropertyPage[]; months: string[]; onSave: (rows: OfficialTrade[]) => void; onOwn?: () => void
+export default function PropertyDetails({ selected, tenure, observations, months, saved, onToggle, onOwn }: {
+  selected: Pick<OfficialTrade, 'name' | 'neighborhood' | 'area'>; tenure: PropertyTenure; observations: ApartmentObservation[];
+  months: string[]; saved?: boolean; onToggle?: () => void; onOwn?: () => void
 }) {
-  const group = tradeGroup(selected)
-  const sales = pages.filter(page => page.kind === 'trade')
-  const rentals = pages.filter(page => page.kind === 'rent')
-  const scoped = tenure === 'trade' ? sales : rentals
-  const matches = (row: OfficialTrade) => group === tradeGroup(row)
-  const deals = (entries: PropertyPage[]) => entries.flatMap(page => page.rows).filter(row => matches(row) && !row.cancelled)
-  const allRows = deals(scoped).filter(row => tenureMatches(row, tenure))
-  const rows = allRows.filter(row => months.includes(row.date.slice(0, 7).replace('-', '')))
+  const scoped = observations.filter(item => item.kind === (tenure === 'trade' ? 'trade' : 'rent'))
+  const allRows = observedTrades(scoped, tenure)
+  const visible = scoped.filter(item => months.includes(item.month))
+  const rows = observedTrades(visible, tenure)
   const valueRows = (entries: OfficialTrade[]) => tenure === 'monthly' ? entries.map(row => ({ ...row, price: row.monthlyRent! })) : entries
   const prices = valueRows(rows)
   const stats = summarizePrices(prices)
   const change = priceChanges(prices)
   const first = months[0]
-  const currentSale = sales.filter(page => page.month === first)
-  const currentRent = rentals.filter(page => page.month === first)
-  const saleMedian = summarizePrices(deals(currentSale))?.median
-  const depositMedian = summarizePrices(deals(currentRent).filter(row => row.monthlyRent === 0))?.median
-  const ratio = completePropertyMonth(currentSale) && completePropertyMonth(currentRent) && saleMedian && depositMedian ? depositMedian / saleMedian * 100 : null
+  const currentSale = observations.find(item => item.kind === 'trade' && item.month === first)
+  const currentRent = observations.find(item => item.kind === 'rent' && item.month === first)
+  const saleMedian = currentSale && summarizePrices(observedTrades([currentSale], 'trade'))?.median
+  const depositMedian = currentRent && summarizePrices(observedTrades([currentRent], 'jeonse'))?.median
+  const ratio = currentSale?.complete && currentRent?.complete && saleMedian && depositMedian ? depositMedian / saleMedian * 100 : null
   const history = [...months].reverse().flatMap(month => {
-    const records = scoped.filter(page => page.month === month)
-    if (!records.length) return []
-    const sample = prices.filter(row => row.date.startsWith(monthLabel(month)))
-    return [{ month: monthLabel(month), count: sample.length, median: summarizePrices(sample)?.median ?? null, complete: completePropertyMonth(records) }]
+    const item = visible.find(item => item.month === month)
+    if (!item) return []
+    const sample = valueRows(observedTrades([item], tenure))
+    return [{ month: propertyMonthLabel(month), count: sample.length, median: summarizePrices(sample)?.median ?? null, complete: item.complete }]
   })
   const years = [...new Set(scoped.map(page => page.month.slice(0, 4)))].sort().map(year => ({
-    year, months: [...new Set(scoped.filter(page => page.month.startsWith(year)).map(page => page.month))].sort()
-      .filter(month => completePropertyMonth(scoped.filter(page => page.month === month))).map(month => month.slice(4)),
+    year, months: scoped.filter(item => item.complete && item.month.startsWith(year)).map(item => item.month.slice(4)).sort(),
   }))
   const yearMedian = (year: string, included: string[]) => summarizePrices(valueRows(allRows.filter(row => row.date.startsWith(year)
     && included.includes(row.date.slice(5, 7)))))?.median
 
   return <div className="market-detail">
     <div className="inline-heading"><div><h2>{selected.name}</h2><p className="small-note">{selected.neighborhood} · {selected.area}㎡ · 취소 건 제외</p></div>
-      {tenure === 'trade' && rows.length > 0 && <div className="button-row no-margin">
-        <button type="button" className="button secondary" onClick={() => onSave(sales.flatMap(page => page.rows).filter(matches))}>관심 아파트에 저장</button>
-        {onOwn && <button type="button" className="button secondary" onClick={onOwn}>보유 아파트로 등록</button>}
+      {(onToggle || onOwn) && <div className="button-row no-margin">
+        {onToggle && <FavoriteHeart saved={!!saved} onToggle={onToggle} />}
+        {onOwn && tenure === 'trade' && rows.length > 0 && <button type="button" className="button secondary" onClick={onOwn}>보유 아파트로 등록</button>}
       </div>}
     </div>
     {stats ? <>
@@ -78,5 +74,13 @@ export default function PropertyDetails({ selected, tenure, pages, months, onSav
         <p className="small-note">같은 법정동·지번·단지·전용면적의 공개 거래만 비교합니다. 전년 비교에는 양쪽 모두 전체 자료를 불러온 같은 달만 사용합니다.</p>
       </details>
     </> : <p className="empty-copy">이 단지와 전용면적에서 가격을 비교할 유효 거래가 없습니다.</p>}
+    {visible.some(item => item.rows.some(row => tenureMatches(row, tenure))) && <details>
+      <summary>거래 상세 목록</summary>
+      <div className="table-scroll"><table><thead><tr><th>계약일</th><th>전용면적</th><th>층</th><th>{tenure === 'trade' ? '거래가' : '보증금'}</th>{tenure === 'monthly' && <th>월세</th>}<th>상태</th></tr></thead>
+        <tbody>{visible.flatMap(item => item.rows).filter(row => tenureMatches(row, tenure)).sort((a, b) => b.date.localeCompare(a.date)).map((row, index) =>
+          <tr key={`${row.date}:${index}`}><td>{row.date}</td><td>{row.area}㎡</td><td>{row.floor ?? '미제공'}</td><td>{money(row.price)}</td>
+            {tenure === 'monthly' && <td>{money(row.monthlyRent)}</td>}<td>{row.cancelled ? '취소' : '공개'}</td></tr>)}</tbody>
+      </table></div>
+    </details>}
   </div>
 }

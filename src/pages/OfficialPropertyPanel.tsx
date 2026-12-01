@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { MapPin, Search } from 'lucide-react'
 import { SelectField, TextField, thisMonth } from '../components/FinanceFields'
-import { completePropertyMonth, contractMonths, nextPropertyQuery, normalizedName, propertyAreas, tenureMatches, tradeGroup } from '../domain/propertyMarket'
-import type { OfficialTrade, PropertyKind, PropertyQuery, PropertyTenure } from '../domain/propertyMarket'
+import { apartmentKey, completePropertyMonth, contractMonths, nextPropertyQuery, normalizedName, observeApartment, propertyAreas, propertyMonthLabel, tenureMatches, tradeGroup } from '../domain/propertyMarket'
+import type { ApartmentReference, OfficialTrade, PropertyKind, PropertyPage, PropertyTenure } from '../domain/propertyMarket'
 import { districts, provinces, searchRegions } from '../domain/propertyRegions'
 import { money } from '../lib/format'
-import { cachePropertyPage, configuredPropertyEndpoint, fetchPropertyPage, PropertyApiError, queryKey, readPropertyCache } from '../lib/propertyApi'
+import { configuredPropertyEndpoint, loadPropertyBatch, propertyLoadError, readPropertyCache } from '../lib/propertyApi'
 import PropertyDetails from './PropertyDetails'
+import FavoriteHeart from './FavoriteHeart'
 import { estimateOwnedPrice } from '../engines/ownedProperty'
 import type { MarketEstimate, OwnedPropertySeed, PropertyLocation } from '../domain/ownedProperty'
 import './property-market.css'
@@ -14,19 +15,8 @@ import './property-market.css'
 const periods = [[1, '1개월'], [3, '3개월'], [6, '6개월'], [12, '1년']] as const
 const tenures = [['trade', '매매'], ['jeonse', '전세'], ['monthly', '월세']] as const
 const resultCount = 16
-const batchLimit = 12
-const monthLabel = (month: string) => `${month.slice(0, 4)}-${month.slice(4)}`
+const monthLabel = propertyMonthLabel
 type MarketView = { region: string; neighborhood: string; quick: string; tenure: PropertyTenure; end: string; period: number }
-let lastRequest = 0
-const wait = (ms: number) => new Promise<void>(resolve => window.setTimeout(resolve, ms))
-
-async function requestPage(endpoint: string, query: PropertyQuery, signal: AbortSignal) {
-  const delay = Math.max(0, lastRequest + 1300 - Date.now())
-  if (delay) await wait(delay)
-  if (signal.aborted) return null
-  lastRequest = Date.now()
-  return fetchPropertyPage(endpoint, query)
-}
 
 function restoreView(): MarketView {
   const cache = readPropertyCache()
@@ -44,23 +34,27 @@ function restoreView(): MarketView {
   } catch { return fallback }
 }
 
-export default function OfficialPropertyPanel({ onSave, onOwn, valuationFor, onValuation }: {
-  onSave?: (rows: OfficialTrade[], address: string) => boolean
+export default function OfficialPropertyPanel({ onToggleFavorite, favoriteKeys, initialSearch, onOwn, valuationFor, onValuation }: {
+  onToggleFavorite?: (reference: ApartmentReference, address: string, pages: PropertyPage[]) => 'saved' | 'removed' | null
+  favoriteKeys?: ReadonlySet<string>
+  initialSearch?: { name: string; area: number; reference?: ApartmentReference }
   onOwn?: (seed: OwnedPropertySeed) => void
   valuationFor?: { location: PropertyLocation; area: number }
   onValuation?: (estimate: MarketEstimate) => void
 }) {
   const endpoint = configuredPropertyEndpoint()
-  const [view, setView] = useState(() => valuationFor ? {
+  const [view, setView] = useState<MarketView>(() => valuationFor ? {
     region: valuationFor.location.region, neighborhood: valuationFor.location.neighborhood, quick: '',
     tenure: 'trade' as const, end: monthLabel(contractMonths(thisMonth(), 2)[1]), period: 3,
+  } : initialSearch?.reference && districts.some(item => item.code === initialSearch.reference?.region) ? {
+    ...restoreView(), region: initialSearch.reference.region, neighborhood: initialSearch.reference.neighborhood, quick: '', tenure: 'trade',
   } : restoreView())
   const district = districts.find(item => item.code === view.region)!
   const [province, setProvince] = useState(district.province)
   const [location, setLocation] = useState('')
   const [filtersOpen, setFiltersOpen] = useState(true)
-  const [name, setName] = useState('')
-  const [area, setArea] = useState('')
+  const [name, setName] = useState(initialSearch?.name ?? '')
+  const [area, setArea] = useState(initialSearch ? String(initialSearch.area) : '')
   const [floor, setFloor] = useState('')
   const [group, setGroup] = useState('')
   const [shown, setShown] = useState(resultCount)
@@ -85,6 +79,15 @@ export default function OfficialPropertyPanel({ onSave, onOwn, valuationFor, onV
     && (!area || row.area === Number(area)) && (!floor || row.floor === Number(floor)))
     .sort((a, b) => b.date.localeCompare(a.date))
   const selected = group ? filtered.find(row => tradeGroup(row) === group) : undefined
+  const referenceFor = (row: OfficialTrade): ApartmentReference => ({
+    region: view.region, name: row.name, neighborhood: row.neighborhood, lot: row.lot, area: row.area,
+  })
+  const isFavorite = (row: OfficialTrade) => favoriteKeys?.has(apartmentKey(referenceFor(row))) ?? false
+  function toggle(row: OfficialTrade) {
+    const result = onToggleFavorite?.(referenceFor(row), `${district.name} ${row.neighborhood} ${row.lot}`, districtPages)
+    setSaved(result === 'saved' ? '관심 아파트에 저장했습니다. 목록에서 최신 실거래를 확인할 수 있습니다.'
+      : result === 'removed' ? '관심 아파트에서 해제했습니다.' : '')
+  }
 
   useEffect(() => () => { loader.current?.abort(); loader.current = null }, [])
 
@@ -113,40 +116,15 @@ export default function OfficialPropertyPanel({ onSave, onOwn, valuationFor, onV
     loader.current = controller
     setBusy(true)
     setFailure('')
-    const requested = new Set<string>()
-    let retried = false
-    let collected = pages
     try {
-      for (let i = 0; i < (refresh ? 1 : batchLimit); i++) {
-        const query = refresh ? { kind, region: view.region, month: monthKeys[0], page: 1 }
-          : nextPropertyQuery(collected, kind, view.region, monthKeys)
-        if (!query || controller.signal.aborted) break
-        const key = queryKey(query)
-        if (requested.has(key)) {
-          setFailure('조회 도중 공개 자료가 갱신됐습니다. 최근 자료를 갱신한 뒤 다시 불러오세요.')
-          break
-        }
-        requested.add(key)
-        const data = await requestPage(endpoint, query, controller.signal).catch(async error => {
-          // Brief contention on the shared service can be retried once; daily limits stop the batch.
-          if (retried || refresh || !(error instanceof PropertyApiError) || error.status !== 429
-            || error.retryAfter < 1 || error.retryAfter > 3) throw error
-          retried = true
-          await wait(error.retryAfter * 1000 + 300)
-          return requestPage(endpoint, query, controller.signal)
-        })
-        if (!data || controller.signal.aborted) break
-        cachePropertyPage(data, view.quick, readPropertyCache().pages)
-        collected = [data, ...collected.filter(page => queryKey(page) !== key && (
-          query.page !== 1 || page.region !== query.region || page.month !== query.month
-          || page.kind !== query.kind || page.totalCount === data.totalCount))]
-        setPages(collected)
-        setFiltersOpen(false)
-      }
+      await loadPropertyBatch({ endpoint, signal: controller.signal, pages, area: valuationFor ? undefined : view.quick,
+        limit: refresh ? 1 : undefined, retry: !refresh,
+        next: collected => refresh ? { kind, region: view.region, month: monthKeys[0], page: 1 }
+          : nextPropertyQuery(collected, kind, view.region, monthKeys),
+        onPage: collected => { setPages(collected); setFiltersOpen(false) },
+      })
     } catch (error) {
-      if (!controller.signal.aborted) setFailure(error instanceof PropertyApiError && error.status === 429
-        ? '요청이 많습니다. 잠시 후 계속 불러올 수 있습니다.'
-        : '거래 자료를 더 가져오지 못했습니다. 잠시 후 다시 시도하세요.')
+      if (!controller.signal.aborted) setFailure(propertyLoadError(error))
     } finally {
       if (loader.current === controller) { loader.current = null; setBusy(false) }
     }
@@ -231,7 +209,7 @@ export default function OfficialPropertyPanel({ onSave, onOwn, valuationFor, onV
       <div className="inline-heading"><div><h2>아파트 거래 내역</h2><p className="small-note" aria-live="polite">{busy ? '거래를 불러오는 중 · 확인한 자료부터 보여드려요.' : marketPages.length ? `${filtered.length.toLocaleString('ko-KR')}건 표시 · ${completedMonths}/${monthKeys.length}개월 전체 조회` : '조회하면 이곳에 거래가 표시됩니다.'}</p></div>
         {busy && <button type="button" className="button secondary" onClick={() => loader.current?.abort()}>불러오기 중지</button>}
       </div>
-      {!endpoint && <p className="notice">현재 공식 실거래 조회를 사용할 수 없습니다. 관심 아파트의 수동 입력과 CSV는 이용할 수 있습니다.</p>}
+       {!endpoint && <p className="notice">현재 공식 실거래 조회를 사용할 수 없습니다. 이전에 확인한 자료는 계속 볼 수 있습니다.</p>}
       {failure && <p className="notice" role="alert">{failure}{marketPages.length > 0 && ' 이전 조회 결과는 유지됩니다.'}</p>}
       <div className="market-filter">
         <TextField label="아파트 단지명 검색" value={name} required={false} placeholder="예: 세곡푸르지오" onChange={value => { setName(value); setShown(resultCount) }} />
@@ -240,10 +218,8 @@ export default function OfficialPropertyPanel({ onSave, onOwn, valuationFor, onV
           <TextField label="층 (정확히 일치)" required={false} value={floor} onChange={value => { setFloor(value); setShown(resultCount) }} />
         </div></details>
       </div>
-       {selected && <PropertyDetails selected={selected} tenure={view.tenure} pages={districtPages} months={monthKeys} onSave={rows => {
-         setSaved(onSave?.(rows, `${district.name} ${selected.neighborhood} ${selected.lot}`)
-           ? '관심 아파트에 저장했습니다. 주택 구매 시뮬레이션에서 이 가격을 사용할 수 있습니다.' : '관심 아파트를 저장하지 못했습니다.')
-       }} onOwn={onOwn ? () => {
+        {selected && <PropertyDetails selected={selected} tenure={view.tenure} observations={observeApartment(districtPages, referenceFor(selected))} months={monthKeys}
+          saved={isFavorite(selected)} onToggle={onToggleFavorite ? () => toggle(selected) : undefined} onOwn={onOwn ? () => {
          const location = { region: view.region, neighborhood: selected.neighborhood, lot: selected.lot, name: selected.name }
          onOwn({ location, address: `${district.name} ${selected.neighborhood} ${selected.lot}`, area: selected.area,
            estimate: estimateOwnedPrice(location, selected.area, districtPages, monthKeys) })
@@ -261,6 +237,7 @@ export default function OfficialPropertyPanel({ onSave, onOwn, valuationFor, onV
           <div><strong>{view.tenure === 'monthly' ? `${money(row.monthlyRent)}/월` : money(row.price)}</strong>
             {view.tenure !== 'trade' && <p>보증금 {money(row.price)}</p>}
             <p>{row.date}{row.cancelled && <span className="negative"> · 취소 거래</span>}</p></div>
+          {!!key && onToggleFavorite && <FavoriteHeart name={row.name} saved={isFavorite(row)} onToggle={() => toggle(row)} />}
         </li>
       })}</ul>}
       {marketPages.length > 0 && !filtered.length && <p className="empty-copy">{missing ? '지금까지 불러온 자료에 일치하는 거래가 없습니다.' : '이 지역과 기간에 조건이 일치하는 거래가 없습니다.'}</p>}

@@ -1,6 +1,7 @@
 import type { Apartment, HousingData } from '../domain/housing'
 import { validDate } from './financeValidation'
 import { parseHousingStrategies } from './transactionValidation'
+import { apartmentKey } from '../domain/propertyMarket'
 
 function obj(raw: unknown): Record<string, unknown> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('부동산 데이터 구조를 확인하세요.')
@@ -19,6 +20,7 @@ export function parseHousing(raw: unknown): HousingData {
   const h = obj(raw); const s = obj(h.settings)
   if (!Array.isArray(h.apartments) || h.apartments.length > 100) throw new Error('관심 아파트는 최대 100개입니다.')
   const seen = new Set<string>()
+  const markets = new Set<string>()
   const apartments: Apartment[] = h.apartments.map(item => {
     const a = obj(item); const id = str(a.id, 100)
     if (!id || seen.has(id)) throw new Error('아파트 ID가 중복되거나 비어 있습니다.')
@@ -43,7 +45,17 @@ export function parseHousing(raw: unknown): HousingData {
     if (growth.every(v => v !== null) && !(growth[0]! <= growth[1]! && growth[1]! <= growth[2]!)) throw new Error('가격 상승률은 보수 ≤ 중립 ≤ 낙관 순서여야 합니다.')
     const name = str(a.name)
     if (!name.trim()) throw new Error('아파트 이름을 입력하세요.')
-    return { id, name, address: str(a.address), area: n(a.area, 0.01, 500), updatedAt, dataKind: a.dataKind, prices, lowGrowth: growth[0], baseGrowth: growth[1], highGrowth: growth[2] }
+    const area = n(a.area, 0.01, 500)
+    const entry = { id, name, address: str(a.address), area, updatedAt, dataKind: a.dataKind, prices, lowGrowth: growth[0], baseGrowth: growth[1], highGrowth: growth[2] } satisfies Apartment
+    if (a.market === undefined) return entry
+    const rawMarket = obj(a.market)
+    const market = { region: str(rawMarket.region, 5), neighborhood: str(rawMarket.neighborhood), lot: str(rawMarket.lot), name: str(rawMarket.name) }
+    const key = apartmentKey({ ...market, area })
+    if (!/^\d{5}$/.test(market.region) || !market.neighborhood.trim() || !market.lot.trim() || !market.name.trim() || markets.has(key)) {
+      throw new Error('관심 아파트의 실거래 단지 정보 또는 중복 등록을 확인하세요.')
+    }
+    markets.add(key)
+    return { ...entry, market }
   })
   const months = n(s.months, 1, 600)
   if (!Number.isInteger(months)) throw new Error('대출 기간은 정수 개월로 입력하세요.')

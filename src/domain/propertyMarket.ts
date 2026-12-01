@@ -26,6 +26,21 @@ export interface PropertyPage extends PropertyQuery {
   fetchedAt: string
 }
 
+export interface ApartmentReference {
+  region: string
+  neighborhood: string
+  lot: string
+  name: string
+  area: number
+}
+export interface ApartmentObservation {
+  kind: PropertyKind
+  month: string
+  rows: OfficialTrade[]
+  fetchedAt: string
+  complete: boolean
+}
+
 const dongtan = '능동 반송동 석우동 청계동 영천동 중동 신동 목동 산척동 장지동 송동 방교동 금곡동 여울동'.split(' ')
 
 export const propertyAreas = [
@@ -72,10 +87,49 @@ export function tenureMatches(row: OfficialTrade, tenure: PropertyTenure) {
   return tenure === 'jeonse' ? row.monthlyRent === 0 : (row.monthlyRent ?? 0) > 0
 }
 
-export function tradeGroup(row: OfficialTrade) {
+export function tradeGroup(row: Pick<OfficialTrade, 'name' | 'neighborhood' | 'lot' | 'area'>) {
   // Do not group identical names when a lot or legal neighborhood is missing.
   return row.neighborhood && row.lot ? JSON.stringify([row.neighborhood, row.lot, row.name, row.area]) : ''
 }
+
+export const apartmentKey = (reference: ApartmentReference) => `${reference.region}:${tradeGroup(reference)}`
+
+export function observeApartment(pages: PropertyPage[], reference: ApartmentReference): ApartmentObservation[] {
+  const groups = new Map<string, PropertyPage[]>()
+  for (const page of pages) {
+    if (page.region !== reference.region) continue
+    const key = `${page.kind}:${page.month}`
+    const group = groups.get(key) ?? []
+    group.push(page)
+    groups.set(key, group)
+  }
+  const group = tradeGroup(reference)
+  return [...groups.values()].map(records => ({
+    kind: records[0].kind, month: records[0].month,
+    fetchedAt: records.map(page => page.fetchedAt).sort().at(-1)!,
+    complete: completePropertyMonth(records),
+    rows: records.flatMap(page => page.rows.filter(row => tradeGroup(row) === group)),
+  }))
+}
+
+export function mergeObservations(previous: ApartmentObservation[], incoming: ApartmentObservation[]) {
+  const observations = new Map(previous.map(item => [`${item.kind}:${item.month}`, item]))
+  for (const item of incoming) {
+    const key = `${item.kind}:${item.month}`
+    const old = observations.get(key)
+    if (!old || item.fetchedAt > old.fetchedAt || (item.fetchedAt === old.fetchedAt && (item.complete || !old.complete))) {
+      observations.set(key, item)
+    }
+  }
+  return [...observations.values()]
+}
+
+export function observedTrades(observations: ApartmentObservation[], tenure: PropertyTenure) {
+  return observations.flatMap(item => item.rows.filter(row => !row.cancelled && tenureMatches(row, tenure)))
+    .sort((a, b) => b.date.localeCompare(a.date))
+}
+
+export const propertyMonthLabel = (month: string) => `${month.slice(0, 4)}-${month.slice(4)}`
 
 export function summarizePrices(rows: OfficialTrade[]) {
   if (!rows.length) return null

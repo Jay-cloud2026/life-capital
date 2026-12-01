@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { completePropertyMonth, contractMonths, nextPropertyQuery, tenureMatches } from './propertyMarket'
+import { completePropertyMonth, contractMonths, mergeObservations, nextPropertyQuery, observeApartment, observedTrades, tenureMatches } from './propertyMarket'
 import type { OfficialTrade, PropertyPage } from './propertyMarket'
 import { districts, provinces, searchRegions } from './propertyRegions'
 
@@ -35,5 +35,18 @@ describe('property market filters and request order', () => {
     expect(tenureMatches({ ...row, monthlyRent: 0 }, 'jeonse')).toBe(true)
     expect(tenureMatches({ ...row, monthlyRent: 0 }, 'monthly')).toBe(false)
     expect(tenureMatches({ ...row, monthlyRent: 1200000 }, 'monthly')).toBe(true)
+  })
+
+  it('only archives the exact unit and lets a newer cancellation replace obsolete prices', () => {
+    const sale: OfficialTrade = { name: '단지', neighborhood: '대치동', lot: '1', area: 84.83, floor: 5,
+      date: '2026-11-01', price: 100_000_000, monthlyRent: null, cancelled: false }
+    const reference = { ...sale, region: '11680' }
+    const original = { ...page('202611', 1, 2), rows: [sale, { ...sale, area: 84.82 }] }
+    const previous = observeApartment([original], reference)
+    expect(observedTrades(previous, 'trade')).toEqual([sale])
+    const corrected = { ...original, fetchedAt: '2026-12-01T00:00:00Z', rows: [{ ...sale, cancelled: true }] }
+    const merged = mergeObservations(previous, observeApartment([corrected], reference))
+    expect(observedTrades(merged, 'trade')).toEqual([])
+    expect(mergeObservations(merged, previous)).toEqual(merged)
   })
 })

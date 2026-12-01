@@ -24,10 +24,12 @@ test('registered market property reuses its asset account and funds a simulated 
   await page.route('**/api/property?**', route => {
     requests++
     const url = new URL(route.request().url())
+    const queryMonth = url.searchParams.get('month')
+    const isTradeMonth = queryMonth === tradeMonth.replace('-', '')
     return route.fulfill({ json: {
-      kind: 'trade', page: 1, region: '11680', month: url.searchParams.get('month'), fetchedAt: new Date().toISOString(), totalCount: 1,
-      rows: [{ name: '테스트 실거래 아파트', neighborhood: '역삼동', lot: '1-2', area: 84, floor: 10, date: `${tradeMonth}-05`,
-        price: requests === 1 ? 500_000_000 : 520_000_000, monthlyRent: null, cancelled: false }],
+      kind: 'trade', page: 1, region: '11680', month: queryMonth, fetchedAt: new Date().toISOString(), totalCount: isTradeMonth ? 1 : 0,
+      rows: isTradeMonth ? [{ name: '테스트 실거래 아파트', neighborhood: '역삼동', lot: '1-2', area: 84, floor: 10, date: `${tradeMonth}-05`,
+        price: requests === 1 ? 500_000_000 : 520_000_000, monthlyRent: null, cancelled: false }] : [],
     } })
   })
   await page.goto('/')

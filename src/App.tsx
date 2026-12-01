@@ -8,7 +8,8 @@ import {
 import { createDemoData, createEmptyState } from './domain/defaults'
 import type { AssetRecord, Profile, StoredState, Theme } from './domain/types'
 import type { FinanceData } from './domain/finance'
-import { createWealth, type WealthData } from './domain/wealth'
+import type { Apartment } from './domain/housing'
+import { assetBucket, createWealth, type WealthData } from './domain/wealth'
 import { createSimulation, type SimulationData } from './domain/simulation'
 import { projectCurrent } from './engines/projection'
 import { financialOverview, ledgerFinance, usesExpenseItems, usesRegisteredLoans } from './engines/financialLedger'
@@ -90,6 +91,8 @@ export default function App() {
   const [demoData, setDemoData] = useState(createDemoData)
   const [pageId, setPageId] = useState('home')
   const [ownedSeed, setOwnedSeed] = useState<OwnedPropertySeed | null>(null)
+  const [marketSearch, setMarketSearch] = useState<Apartment>()
+  const [upgrade, setUpgrade] = useState(false)
   const [mobileOpen, setMobileOpen] = useState(false)
   const [desktopOpen, setDesktopOpen] = useState(false)
   const [editing, setEditing] = useState(false)
@@ -221,7 +224,10 @@ export default function App() {
     }
   }, [mobileOpen])
 
-  function navigate(id: string) { setPageId(id); setOwnedSeed(null); setMobileOpen(false); setDesktopOpen(false); window.scrollTo({ top: 0 }) }
+  function navigate(id: string) {
+    setPageId(id); setOwnedSeed(null); setMarketSearch(undefined); setUpgrade(false)
+    setMobileOpen(false); setDesktopOpen(false); window.scrollTo({ top: 0 })
+  }
   function edit() {
     if (privacy) { setToast('정보 가리기를 해제한 뒤 수정할 수 있습니다.'); return }
     setEditing(true)
@@ -453,7 +459,11 @@ export default function App() {
         {['scenarios', 'goals', 'timeline'].includes(pageId) && <Suspense fallback={<BrandLoading />}>
           {pageId === 'scenarios' ? <ScenariosPage key={demo ? 'demo' : 'real'} user={user} hidden={privacy} onChange={setSimulation} /> : pageId === 'goals' ? <GoalsPage key={demo ? 'demo' : 'real'} user={user} hidden={privacy} onChange={setSimulation} onHousing={() => navigate('housing')} /> : <TimelinePage key={demo ? 'demo' : 'real'} user={user} hidden={privacy} onChange={setSimulation} />}
         </Suspense>}
-        {['market', 'apartments', 'housing'].includes(pageId) && <Suspense fallback={<BrandLoading />}><RealEstatePage key={demo ? 'demo' : 'real'} mode={pageId as 'market' | 'apartments' | 'housing'} user={user} hidden={privacy} onChange={setSimulation} onOwn={seed => { navigate('owned'); setOwnedSeed(seed) }} /></Suspense>}
+        {['market', 'apartments', 'housing'].includes(pageId) && <Suspense fallback={<BrandLoading />}><RealEstatePage key={`${demo}:${pageId}`} mode={pageId as 'market' | 'apartments' | 'housing'} user={user} hidden={privacy} onChange={setSimulation}
+          marketSearch={marketSearch} upgrade={upgrade}
+          onMarket={apartment => { navigate('market'); setMarketSearch(apartment) }}
+          onHousing={upgrade => { navigate('housing'); setUpgrade(upgrade) }}
+          onOwn={seed => { navigate('owned'); setOwnedSeed(seed) }} /></Suspense>}
         {pageId === 'owned' && <Suspense fallback={<BrandLoading />}><OwnedPropertiesPage key={demo ? 'demo' : 'real'} wealth={user.wealth}
           hidden={privacy} initialSeed={ownedSeed} onChange={setWealth} onSearch={() => navigate('market')} onHousing={() => navigate('housing')}
           onAssets={() => navigate('assets')} /></Suspense>}
