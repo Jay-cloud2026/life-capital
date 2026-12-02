@@ -35,7 +35,8 @@ export interface HousingSettings {
   targetApartmentId?: string | null
   purchaseAge?: number | null
 }
-export interface HousingData { apartments: Apartment[]; settings: HousingSettings; strategies: HousingStrategy[]; activeStrategyId: string | null }
+export interface LoanOffer { id: string; name: string; cap: number; rate: number; years: number; ltv: number | null }
+export interface HousingData { apartments: Apartment[]; settings: HousingSettings; strategies: HousingStrategy[]; activeStrategyId: string | null; loanOffers?: LoanOffer[] }
 export function createHousing(): HousingData {
   return {
     apartments: [], strategies: [], activeStrategyId: null,

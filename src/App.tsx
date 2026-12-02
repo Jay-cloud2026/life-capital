@@ -306,14 +306,9 @@ export default function App() {
       const simulation = parseSimulation({ ...user.simulation, housing: {
         ...housing, strategies: [...housing.strategies, plan], activeStrategyId: plan.id,
       } })
-      const config = user.wealth.projection
-      const wealth = parseWealth({ ...user.wealth, projection: {
-        ...config, inflationPercent: config.inflationPercent ?? 0, salaryGrowthPercent: config.salaryGrowthPercent ?? 0,
-        expenseGrowthPercent: config.expenseGrowthPercent ?? 0, cashReserve: config.cashReserve ?? 0,
-      } })
-      parseBackup(JSON.stringify({ ...state, user: { ...user, simulation, wealth } }))
-      if (demo) setDemoData(previous => ({ ...previous, simulation, wealth }))
-      else update(previous => ({ ...previous, user: { ...previous.user, simulation, wealth } }))
+      parseBackup(JSON.stringify({ ...state, user: { ...user, simulation } }))
+      if (demo) setDemoData(previous => ({ ...previous, simulation }))
+      else update(previous => ({ ...previous, user: { ...previous.user, simulation } }))
       return true
     } catch (error) {
       setToast(error instanceof Error ? error.message : '주택 계획을 확인해 주세요.')

@@ -16,6 +16,7 @@ import { favoriteReference, favoriteSalePrice } from '../lib/propertyFavorites'
 import { AdvancedSettings, SettingsEditor } from '../components/SettingsEditor'
 import { DecimalField, MoneyField, newId, PrivacyCover, SelectField, TextField } from '../components/FinanceFields'
 import HomePlanPanel from './HomePlanPanel'
+import AssumptionField, { assumptionExamples } from '../components/AssumptionField'
 const ScenarioChart = lazy(() => import('../components/ScenarioChart'))
 const HousingStrategiesPanel = lazy(() => import('./HousingStrategiesPanel'))
 const OfficialPropertyPanel = lazy(() => import('./OfficialPropertyPanel'))
@@ -66,7 +67,7 @@ export default function RealEstatePage({ user, mode, hidden, onChange, onOwn, ma
     annualIncome: settings.annualIncome ?? annualSalary,
     annualExistingService: settings.annualExistingService ?? registeredService,
   }
-  const projection = useMemo(() => !hidden && mode === 'housing' ? runProjection(user, { ...currentOverrides(user), transactions: [] }) : null, [user, mode, hidden])
+  const projection = useMemo(() => !hidden && mode === 'housing' ? runProjection(user, { ...currentOverrides(user), transactions: [], housingAssumptions: undefined }) : null, [user, mode, hidden])
   const comparison = pricedApartment && projection ? projection.rows.map(r => {
     const price = priceAt(pricedApartment, r.month, activeScenario.rate)
     const sale = r.propertyPositions.find(item => item.accountId === sellingId)
@@ -140,7 +141,7 @@ export default function RealEstatePage({ user, mode, hidden, onChange, onOwn, ma
   return <div className="finance-workspace">
     <HomePlanPanel key={user.profile.personal ? JSON.stringify(user.profile.personal) : ''} user={user} apartment={apartment} quote={quote} sellingId={sellingId}
       onSelect={id => { if (setSetting({ targetApartmentId: id })) setSelected(id) }} onSell={setSellingId} onMarket={() => onMarket()}
-      onProfile={onProfile} onFinance={onFinance} onApply={onApplyPlan} />
+      onProfile={onProfile} onFinance={onFinance} onApply={onApplyPlan} onOffers={loanOffers => setHousing({ loanOffers })} />
     <AdvancedSettings label="기존 세금 산식으로 직접 계산">
       <Suspense fallback={<p>취득세 계산기 불러오는 중…</p>}><PropertyTaxPanel /></Suspense>
       <Suspense fallback={<p>양도세 계산기 불러오는 중…</p>}><CapitalGainsPanel /></Suspense>
@@ -169,9 +170,9 @@ export default function RealEstatePage({ user, mode, hidden, onChange, onOwn, ma
         <p>규제와 비용은 사용자 가정이며 금융기관 승인 한도가 아닙니다.</p>
       </>}><div className="projection-config">
          <MoneyField label="대출 심사 가정 연 세전 소득" value={settings.annualIncome} onChange={v => setSetting({ annualIncome: v })} />
-        <DecimalField label="LTV 가정" value={settings.ltv} onChange={ltv => setSetting({ ltv })} />
-        <DecimalField label="주택대출 연 금리" value={settings.annualRate} onChange={annualRate => setSetting({ annualRate })} />
-        <DecimalField label="주택대출 기간" max={600} min={1} unit="개월" value={settings.months} onChange={v => { if (v !== null && Number.isInteger(v)) setSetting({ months: v }) }} />
+         <AssumptionField label="LTV 가정" value={settings.ltv} examples={assumptionExamples.ltv} alwaysEditable onChange={ltv => setSetting({ ltv })} />
+         <AssumptionField label="주택대출 연 금리" value={settings.annualRate} examples={assumptionExamples.interest} recommended={5} alwaysEditable onChange={annualRate => setSetting({ annualRate })} />
+         <AssumptionField label="주택대출 기간" max={600} min={1} unit="개월" examples={[120, 240, 360]} recommended={360} integer alwaysEditable value={settings.months} onChange={v => setSetting({ months: v ?? 360 })} />
       </div>
         {annualSalary !== null && <p className="small-note">소득을 비우면 등록한 계약 연봉 {fmt(annualSalary)}을 자동 적용합니다.</p>}
       <AdvancedSettings label="소득 한도·기존 부채·취득비용"><div className="projection-config">
@@ -244,7 +245,7 @@ export default function RealEstatePage({ user, mode, hidden, onChange, onOwn, ma
         </> : <p className="empty-copy">관심 아파트·상승률·대출·비용 가정과 미래 자산 입력을 갖추면 비교합니다.</p>}
         <p className="small-note">현금화 비용·취득 및 거래 비용·비상금·LTV·소득 한도·월 상환능력을 함께 확인합니다. 시점은 금융기관 승인이나 확정 구매일을 뜻하지 않습니다.</p>
       </section>
-      <Suspense fallback={<div className="chart-loading">주거 거래 편집기 불러오는 중…</div>}><HousingStrategiesPanel user={user} onChange={onChange} /></Suspense>
+       <div id="housing-strategies" tabIndex={-1}><Suspense fallback={<div className="chart-loading">주거 거래 편집기 불러오는 중…</div>}><HousingStrategiesPanel user={user} onChange={onChange} /></Suspense></div>
     </>}
   </div>
 }

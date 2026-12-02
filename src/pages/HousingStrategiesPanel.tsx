@@ -14,6 +14,7 @@ import { AdvancedSettings } from '../components/SettingsEditor'
 import { CheckField, DecimalField, MoneyField, newId, SelectField, TextField } from '../components/FinanceFields'
 import PropertyUseFields from './PropertyUseFields'
 import { occupancyLabels, type PropertyUse } from '../domain/ownedProperty'
+import HousingGrowthFields from '../components/HousingGrowthFields'
 
 const ScenarioChart = lazy(() => import('../components/ScenarioChart'))
 const labels = { buy: '주택 매수', sell: '주택 매도', leaseIn: '전월세 입주', leaseOut: '보증금 반환', changeUse: '보유 주택 임대·실거주 변경' }
@@ -23,14 +24,14 @@ export default function HousingStrategiesPanel({ user, onChange }: { user: UserD
   const sim = user.simulation; const housing = sim.housing
   const strategies = housing.strategies ?? []
   const [selected, setSelected] = useState('')
-  const [strategyDraft, setStrategyDraft] = useState<{ id: string; name: string } | null>(null)
+  const [strategyDraft, setStrategyDraft] = useState<HousingStrategy | null>(null)
   const [draft, setDraft] = useState<Draft | null>(null)
   const [removing, setRemoving] = useState<{ strategy: string; transaction?: string } | null>(null)
   const strategy = strategies.find(s => s.id === selected) ?? strategies[0]
   const comparisons = useMemo(() => {
     const options = currentOverrides(user)
     return [{ id: 'baseline', name: '주거 거래 없이 유지', transactions: [] }, ...strategies].map(s => ({
-      strategy: s, result: runProjection(user, { ...options, transactions: s.transactions }),
+      strategy: s, result: runProjection(user, { ...options, transactions: s.transactions, housingAssumptions: 'assumptions' in s ? s.assumptions : undefined }),
     }))
   }, [user, strategies])
   const fmt = (value: number | null) => money(value)
@@ -59,7 +60,7 @@ export default function HousingStrategiesPanel({ user, onChange }: { user: UserD
     const { loanAmount, loanRate, loanMonths, loanFee, loanMethod, loanRateType, ...t } = draft
     const acquiring = t.kind === 'buy' || t.kind === 'leaseIn'
     const newLoan: Loan | null = acquiring && loanAmount > 0 ? {
-      id: t.newLoan?.id ?? `loan-${t.id}`, name: `${t.name} 대출`, kind: t.kind === 'buy' ? '주택담보대출' : '전세대출',
+      id: t.newLoan?.id ?? `loan-${t.id}`, name: t.newLoan?.name ?? `${t.name} 대출`, kind: t.newLoan?.kind ?? (t.kind === 'buy' ? '주택담보대출' : '전세대출'),
       originalPrincipal: loanAmount, balance: loanAmount, firstPaymentMonth: shiftMonth(t.month, 1),
       remainingMonths: loanMonths, annualRate: loanRate!, rateType: loanRateType, rateChanges: [],
       method: loanMethod, graceMonths: 0, extraMonthly: 0, extraPayments: [],
@@ -90,7 +91,7 @@ export default function HousingStrategiesPanel({ user, onChange }: { user: UserD
     })
   }, [housing.apartments])
   return <div className="finance-workspace">
-    <section className="panel editor-panel"><div className="inline-heading"><div><h2>주거 전략 · 매수와 갈아타기</h2><p className="small-note">같은 출발 자산·기간으로 월세/전세·지금/나중 매수·단계별 매도 후 매수를 비교합니다. 실제 계정은 수정하지 않습니다.</p></div><button className="button primary" disabled={strategies.length >= 20} onClick={() => setStrategyDraft({ id: newId(), name: '' })}><Plus size={15} />주거 전략 추가</button></div>
+    <section className="panel editor-panel"><div className="inline-heading"><div><h2>주거 전략 · 매수와 갈아타기</h2><p className="small-note">같은 출발 자산·기간으로 월세/전세·지금/나중 매수·단계별 매도 후 매수를 비교합니다. 실제 계정은 수정하지 않습니다.</p></div><button className="button primary" disabled={strategies.length >= 20} onClick={() => setStrategyDraft({ id: newId(), name: '', transactions: [] })}><Plus size={15} />주거 전략 추가</button></div>
       <SelectField label="미래 자산에 적용할 주거 전략" value={housing.activeStrategyId ?? ''} onChange={v => updateHousing({ activeStrategyId: v || null })}><option value="">적용 안 함 (거래 없는 기준)</option>{strategies.map(s => <option value={s.id} key={s.id}>{s.name}</option>)}</SelectField>
       <p className="small-note">내가 낸 임차 보증금은 자산이고, 임차인에게 받은 보증금은 반환할 부채입니다. 실거주 유지는 거래 없는 기준, 임대 전환은 보유 주택 이용 변경으로 비교하세요.</p>
       {comparisons.some(c => c.result.rows.length) && <div className="projection-chart"><Suspense fallback={<div className="chart-loading">주거 전략 비교 중…</div>}><ScenarioChart series={comparisons.map(c => ({ id: c.strategy.id, name: c.strategy.name, rows: c.result.rows }))} /></Suspense></div>}
@@ -105,12 +106,22 @@ export default function HousingStrategiesPanel({ user, onChange }: { user: UserD
           </p>))) : <p className="small-note">매도 거래를 추가하면 연결 원금·이자·보증금·세금·거래비용을 차감한 예상 자금이 표시됩니다.</p>}
       </AdvancedSettings>
     </section>
-    {strategy && <section className="panel editor-panel"><div className="inline-heading"><SelectField label="편집할 주거 전략" value={strategy.id} onChange={setSelected}>{strategies.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</SelectField><div className="button-row no-margin"><button className="button secondary" onClick={() => setStrategyDraft({ id: strategy.id, name: strategy.name })}>이름 수정</button><button className="button secondary" disabled={strategies.length >= 20} onClick={() => { const copy = { ...structuredClone(strategy), id: newId(), name: `${strategy.name.slice(0, 90)} 복사` }; if (updateHousing({ strategies: [...strategies, copy] })) setSelected(copy.id) }}><Copy size={14} />전략 복제</button><button className="button primary" onClick={newTransaction}><Plus size={14} />주거 거래 추가</button><button className="icon-button" aria-label="선택 주거 전략 삭제" onClick={() => setRemoving({ strategy: strategy.id })}><Trash2 size={15} /></button></div></div>
+    {strategy && <section className="panel editor-panel"><div className="inline-heading"><SelectField label="편집할 주거 전략" value={strategy.id} onChange={setSelected}>{strategies.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</SelectField><div className="button-row no-margin"><button className="button secondary" onClick={() => setStrategyDraft(strategy)}>이름·성장률 수정</button><button className="button secondary" disabled={strategies.length >= 20} onClick={() => { const copy = { ...structuredClone(strategy), id: newId(), name: `${strategy.name.slice(0, 90)} 복사` }; if (updateHousing({ strategies: [...strategies, copy] })) setSelected(copy.id) }}><Copy size={14} />전략 복제</button><button className="button primary" onClick={newTransaction}><Plus size={14} />주거 거래 추가</button><button className="icon-button" aria-label="선택 주거 전략 삭제" onClick={() => setRemoving({ strategy: strategy.id })}><Trash2 size={15} /></button></div></div>
       <p className="small-note">같은 달에는 목록 순서대로 거래합니다. 갈아타기는 매도 후 매수 순서로 저장하세요. 연결 대출과 임차 보증금은 매도할 때 자동 차감합니다.</p>
       {strategy.transactions.map((t, index) => <div className="property-row" key={t.id}><div><strong>{t.month} · {labels[t.kind]} · {t.name}</strong><p>{t.propertyUse ? `${occupancyLabels[t.propertyUse.occupancy]} · 보증금 ${fmt(t.propertyUse.tenantDeposit)} · 월세 ${fmt(t.propertyUse.monthlyRent)}` : t.price === null ? '거래월 예상 평가액으로 반환/매도' : fmt(t.price)} · 비용 {fmt(t.costs)} · 세금 {fmt(t.saleTax)}</p></div><button className="text-button" onClick={() => edit(t)}>수정</button>{[-1, 1].map(direction => <button key={direction} className="icon-button" aria-label={`${t.name} 거래 ${direction < 0 ? '위로' : '아래로'}`} disabled={index + direction < 0 || index + direction >= strategy.transactions.length} onClick={() => { const transactions = [...strategy.transactions]; const other = index + direction; [transactions[index], transactions[other]] = [transactions[other], transactions[index]]; updateStrategy({ ...strategy, transactions }) }}>{direction < 0 ? <ArrowUp size={13} /> : <ArrowDown size={13} />}</button>)}<button className="icon-button" aria-label={`${t.name} 거래 삭제`} onClick={() => setRemoving({ strategy: strategy.id, transaction: t.id })}><Trash2 size={14} /></button></div>)}
       {!strategy.transactions.length && <p className="empty-copy">거래가 없는 전략은 현재 주거·투자 상태를 유지합니다. 전세는 입주/반환, 갈아타기는 매수/매도를 조합해 등록하세요.</p>}
     </section>}
-    {strategyDraft && <Modal title="주거 전략 설정" onClose={() => setStrategyDraft(null)}><form onSubmit={e => { e.preventDefault(); const found = strategies.find(s => s.id === strategyDraft.id); const updated = found ? strategies.map(s => s.id === found.id ? { ...s, name: strategyDraft.name } : s) : [...strategies, { ...strategyDraft, transactions: [] }]; if (updateHousing({ strategies: updated })) { setSelected(strategyDraft.id); setStrategyDraft(null) } }}><div className="form-body"><TextField label="주거 전략 이름" value={strategyDraft.name} onChange={name => setStrategyDraft({ ...strategyDraft, name })} /></div><div className="modal-footer"><button type="button" className="button secondary" onClick={() => setStrategyDraft(null)}>취소</button><button className="button primary" type="submit">주거 전략 저장</button></div></form></Modal>}
+    {strategyDraft && <Modal title="주거 전략 설정" onClose={() => setStrategyDraft(null)}><form onSubmit={e => {
+      e.preventDefault()
+      const found = strategies.some(s => s.id === strategyDraft.id)
+      const saved = found ? updateStrategy(strategyDraft) : updateHousing({ strategies: [...strategies, strategyDraft] })
+      if (saved) { setSelected(strategyDraft.id); setStrategyDraft(null) }
+    }}><div className="form-body">
+      <TextField label="주거 전략 이름" value={strategyDraft.name} onChange={name => setStrategyDraft({ ...strategyDraft, name })} />
+      <AdvancedSettings label="이 전략의 성장률 가정">
+        <div className="form-grid"><HousingGrowthFields value={strategyDraft.assumptions ?? {}} onChange={assumptions => setStrategyDraft({ ...strategyDraft, assumptions })} /></div>
+      </AdvancedSettings>
+    </div><div className="modal-footer"><button type="button" className="button secondary" onClick={() => setStrategyDraft(null)}>취소</button><button className="button primary" type="submit">주거 전략 저장</button></div></form></Modal>}
     {draft && <Modal title="가상 주거 거래" onClose={() => setDraft(null)} wide><form onSubmit={e => { e.preventDefault(); saveTransaction() }}><div className="form-body"><div className="form-grid">
       <SelectField label="주거 거래 종류" value={draft.kind} onChange={v => {
         const kind = v as Draft['kind']

@@ -8,6 +8,7 @@ import { DecimalField, FinanceMetric, MoneyField, PrivacyCover, TextField } from
 import { validMonth } from '../storage/financeValidation'
 import { AdvancedSettings, SettingsEditor } from '../components/SettingsEditor'
 import EconomySettings from './EconomySettings'
+import AssumptionField, { assumptionExamples } from '../components/AssumptionField'
 
 const ProjectionChart = lazy(() => import('../components/ProjectionChart'))
 export default function ProjectionPage({ user, hidden, onChange }: {
@@ -39,7 +40,8 @@ export default function ProjectionPage({ user, hidden, onChange }: {
   }
   if (hidden) return <PrivacyCover />
   return <div className="finance-workspace">
-    {activeHousing && <p className="notice subtle">적용한 주거 전략: <strong>{activeHousing.name}</strong> · 가상 거래 {activeHousing.transactions.length}건</p>}
+    {activeHousing && <p className="notice subtle">적용한 주거 전략: <strong>{activeHousing.name}</strong> · 가상 거래 {activeHousing.transactions.length}건
+      {activeHousing.assumptions && ' · 이 전략에 저장된 계산 가정 적용'}</p>}
     <SettingsEditor title="미래의 계산 기준" startOpen={missingAssumptions} summary={<>
       <p>{config.startMonth} 시작 · {config.months}개월 · 홈과 같은 재무정보에서 출발합니다.</p>
       <p>연 급여 상승률 {config.salaryGrowthPercent === null ? '미입력' : `${config.salaryGrowthPercent}%`} · {last ? `${last.month} 예상 순자산 ${fmt(last.netWorth)}` : '필수 가정을 입력하면 예상 순자산을 표시합니다.'}</p>
@@ -47,7 +49,7 @@ export default function ProjectionPage({ user, hidden, onChange }: {
     <div className="projection-config">
       <TextField label="시뮬레이션 시작 월" type="month" value={config.startMonth} onChange={v => { if (validMonth(v)) setConfig({ startMonth: v }) }} />
       <DecimalField label="시뮬레이션 기간" unit="개월" min={1} max={1200} value={config.months} onChange={v => { if (v !== null && Number.isInteger(v)) setConfig({ months: v }) }} />
-      <DecimalField label="연 기본 급여 상승률" min={-100} value={config.salaryGrowthPercent} onChange={v => setConfig({ salaryGrowthPercent: v })} hint="예: 매년 2% 인상 예상이면 2. 동결은 0." />
+       <AssumptionField label="연 기본 급여 상승률" min={-100} value={config.salaryGrowthPercent} examples={assumptionExamples.salary} recommended={2} alwaysEditable onChange={v => setConfig({ salaryGrowthPercent: v })} />
     </div>
     <EconomySettings config={config} onChange={setConfig} />
     {missingAssumptions && <div className="button-row"><button type="button" className="button secondary" onClick={() => setConfig({
@@ -55,7 +57,7 @@ export default function ProjectionPage({ user, hidden, onChange }: {
       inflationPercent: config.inflationPercent ?? 0, cashReserve: config.cashReserve ?? 0,
      })}>현재 소득과 생활비가 그대로라고 가정</button><p className="small-note">아직 정하지 않은 상승률은 변화 없음으로 비교합니다. 이미 설정한 값은 그대로 씁니다.</p></div>}
     <AdvancedSettings label="물가·생활비·유지 현금"><div className="projection-config">
-      <DecimalField label="연 물가상승률" min={-50} value={config.inflationPercent} onChange={v => setConfig({ inflationPercent: v })} />
+       <AssumptionField label="연 물가상승률" min={-50} value={config.inflationPercent} examples={assumptionExamples.inflation} recommended={2} alwaysEditable onChange={v => setConfig({ inflationPercent: v })} />
       {!config.expensesFollowInflation && <DecimalField label="연 기본 생활비 상승률" min={-100} value={config.expenseGrowthPercent} onChange={v => setConfig({ expenseGrowthPercent: v })} />}
       <MoneyField label="추가상환·투자 전 유지할 현금" value={config.cashReserve} onChange={v => setConfig({ cashReserve: v })} />
     </div><p className="small-note">상세 지출은 항목별 물가상승률을 사용하므로 기본 생활비 상승률을 다시 더하지 않습니다.</p></AdvancedSettings>

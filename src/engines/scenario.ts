@@ -1,15 +1,18 @@
 import type { UserData } from '../domain/types'
 import type { PredictionSnapshot, Scenario, SimulationBase } from '../domain/simulation'
 import { emptyAdjustments } from '../domain/simulation'
-import { currentOverrides, runProjection } from './projection'
+import { currentOverrides, housingProjectionSettings, runProjection } from './projection'
 import { applyStress } from './analysis'
 
-export const ENGINE_VERSION = '0.10.0'
+export const ENGINE_VERSION = '0.11.0'
 export function captureBase(user: UserData): SimulationBase {
+  const options = currentOverrides(user)
   return structuredClone({
-    profile: user.profile, finance: { ...user.finance, cashRecords: [] }, wealth: user.wealth,
+    profile: user.profile, finance: { ...user.finance, cashRecords: [] },
+    wealth: user.wealth,
     events: user.simulation.applyEvents ? user.simulation.events : [],
-    transactions: currentOverrides(user).transactions ?? [],
+    transactions: options.transactions ?? [],
+    housingAssumptions: options.housingAssumptions,
     liveSources: true,
   })
 }
@@ -24,7 +27,7 @@ export function projectScenario(base: SimulationBase, scenario: Scenario, months
   const working = structuredClone(base)
   const a = scenario.adjustments
   const errors: string[] = []
-  const config = working.wealth.projection
+  const config = working.wealth.projection = housingProjectionSettings(working.wealth.projection, a.housing ? a.housing.assumptions : working.housingAssumptions)
   config.months = months
   if (a.cashReserve !== undefined) config.cashReserve = a.cashReserve
   if (a.economy) config.economy = { ...config.economy, ...a.economy }

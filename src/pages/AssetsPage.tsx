@@ -7,6 +7,7 @@ import { resolveBalances } from '../engines/financialLedger'
 import { money } from '../lib/format'
 import { Modal } from '../components/Modal'
 import { AdvancedSettings } from '../components/SettingsEditor'
+import AssumptionField, { assumptionExamples } from '../components/AssumptionField'
 import { CheckField, DecimalField, FinanceMetric, MoneyField, newId, PrivacyCover, SelectField, TextField, thisMonth } from '../components/FinanceFields'
 
 type Draft = Omit<AssetAccount, 'value'> & { value: number | null }
@@ -67,7 +68,7 @@ export default function AssetsPage({ wealth, profile, hidden, onChange, onOwned 
       <TextField label="자산 계정 이름" value={draft.name} onChange={name => setDraft({ ...draft, name })} /><SelectField label="자산 종류" value={draft.kind} onChange={kind => setDraft({ ...draft, kind: kind as AssetKind, liquid: ['cash', 'investment', 'deposit'].includes(kind), housingEligible: ['cash', 'investment', 'deposit'].includes(kind), monthlyContribution: kind === 'cash' ? 0 : draft.monthlyContribution, availableFrom: kind === 'cash' ? null : draft.availableFrom })}>{Object.entries(assetLabels).map(([id, label]) => <option value={id} key={id}>{label}</option>)}</SelectField>
       <MoneyField label="현재 평가액" value={draft.value} onChange={value => setDraft({ ...draft, value })} />
       {draft.kind !== 'cash' && <MoneyField label="월 추가 납입액" value={draft.monthlyContribution} onChange={v => setDraft({ ...draft, monthlyContribution: v ?? 0 })} />}
-      <DecimalField label="연 가격 수익률 (분배금 제외)" min={-100} max={1000} value={draft.annualReturnPercent} onChange={v => setDraft({ ...draft, annualReturnPercent: v ?? 0 })} />
+       <AssumptionField label="연 가격 수익률 (분배금 제외)" min={-100} max={1000} value={draft.annualReturnPercent} examples={assumptionExamples.investment} recommended={0} alwaysEditable onChange={v => setDraft({ ...draft, annualReturnPercent: v ?? 0 })} />
     </div><AdvancedSettings label="원금·배당·인출 조건"><div className="form-grid">
       <MoneyField label="투자 원금 (선택)" value={draft.principal} onChange={principal => setDraft({ ...draft, principal })} />
       <DecimalField label="연 배당·이자 분배율" value={draft.annualDistributionPercent} onChange={v => setDraft({ ...draft, annualDistributionPercent: v ?? 0 })} /><DecimalField label="분배금 공제율" value={draft.distributionTaxPercent} onChange={v => setDraft({ ...draft, distributionTaxPercent: v ?? 0 })} /><DecimalField label="연 운용 비용률" value={draft.annualFeePercent} onChange={v => setDraft({ ...draft, annualFeePercent: v ?? 0 })} />

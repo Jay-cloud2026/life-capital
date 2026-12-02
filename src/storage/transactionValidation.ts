@@ -50,6 +50,15 @@ export function parseTransactions(raw: unknown): HousingTransaction[] {
     }
   })
 }
+export function parseHousingAssumptions(raw: unknown) {
+  const rates = obj(raw)
+  return {
+    ...(rates.salary === undefined ? {} : { salary: number(rates.salary, -99, 100, false) }),
+    ...(rates.inflation === undefined ? {} : { inflation: number(rates.inflation, -50, 100, false) }),
+    ...(rates.investment === undefined ? {} : { investment: number(rates.investment, -100, 100, false) }),
+  }
+}
+
 export function parseHousingStrategies(raw: unknown): HousingStrategy[] {
   if (!Array.isArray(raw) || raw.length > 20) throw new Error('주거 전략은 최대 20개입니다.')
   const seen = new Set<string>()
@@ -57,6 +66,7 @@ export function parseHousingStrategies(raw: unknown): HousingStrategy[] {
     const s = obj(item); const id = text(s.id)
     if (!id || seen.has(id)) throw new Error('주거 전략 ID가 중복되거나 비어 있습니다.')
     seen.add(id)
-    return { id, name: text(s.name), transactions: parseTransactions(s.transactions) }
+    return { id, name: text(s.name), transactions: parseTransactions(s.transactions),
+      ...(s.assumptions === undefined ? {} : { assumptions: parseHousingAssumptions(s.assumptions) }) }
   })
 }

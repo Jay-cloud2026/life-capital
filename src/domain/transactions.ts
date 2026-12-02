@@ -28,6 +28,12 @@ export interface HousingStrategy {
   id: string
   name: string
   transactions: HousingTransaction[]
+  assumptions?: HousingAssumptions
+}
+export interface HousingAssumptions {
+  salary?: number
+  inflation?: number
+  investment?: number
 }
 export interface ResidenceCost {
   accountId: string

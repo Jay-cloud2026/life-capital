@@ -1,6 +1,7 @@
 import type { UserData } from '../domain/types'
 import type { CashAllocation, LifeEvent } from '../domain/simulation'
-import type { HousingTransaction, ResidenceCost } from '../domain/transactions'
+import type { HousingAssumptions, HousingTransaction, ResidenceCost } from '../domain/transactions'
+import type { ProjectionSettings } from '../domain/wealth'
 import { summarizeAccounts, assetMonth, unlocked } from './assets'
 import { calculateCashFlow, calculateFlow } from './cashflow'
 import { createLoanState, loanDue, settleLoan } from './loan'
@@ -12,6 +13,7 @@ import { liveProjectionInputs } from './financialLedger'
 
 export interface ProjectionOverrides {
   liveSources?: boolean
+  housingAssumptions?: HousingAssumptions
   incomeDelta?: number
   expenseDelta?: number
   additionalWorkHours?: number
@@ -81,9 +83,25 @@ export interface ProjectionResult {
   failure: { month: string; shortfall: number; reason: 'cash' | 'limit' } | null
 }
 
+export function housingProjectionSettings(config: ProjectionSettings, assumptions?: HousingAssumptions): ProjectionSettings {
+  if (!assumptions) return config
+  const keys = Object.keys(assumptions) as (keyof HousingAssumptions)[]
+  return {
+    ...config,
+    inflationPercent: config.inflationPercent ?? 0, salaryGrowthPercent: config.salaryGrowthPercent ?? 0,
+    expenseGrowthPercent: config.expenseGrowthPercent ?? 0, cashReserve: config.cashReserve ?? 0,
+    economy: { ...config.economy, ...assumptions },
+    economyYears: config.economyYears?.map(year => {
+      const rates = { ...year.rates }
+      for (const key of keys) delete rates[key]
+      return { ...year, rates }
+    }),
+  }
+}
+
 export function runProjection(user: Pick<UserData, 'wealth' | 'profile' | 'finance'>, overrides: ProjectionOverrides = {}): ProjectionResult {
   const { wealth, profile, finance } = overrides.liveSources ? liveProjectionInputs(user) : user
-  const config = wealth.projection
+  const config = housingProjectionSettings(wealth.projection, overrides.housingAssumptions)
   const allocation = overrides.allocation
   const errors: string[] = []
   if (overrides.monthlyCashFlows && (overrides.monthlyCashFlows.length !== config.months || overrides.monthlyCashFlows.some(f => !Number.isFinite(f.income) || !Number.isFinite(f.expenses) || Math.abs(f.income) > 1e14 || f.expenses < 0 || f.expenses > 1e14))) errors.push('공동 원장의 월별 현금흐름을 확인하세요.')
@@ -383,10 +401,12 @@ export function projectCurrent(user: UserData): ProjectionResult {
 }
 export function currentOverrides(user: UserData): ProjectionOverrides {
   const housing = user.simulation?.housing
+  const strategy = housing?.strategies?.find(s => s.id === housing.activeStrategyId)
   return {
     liveSources: true,
     events: user.simulation?.applyEvents ? user.simulation.events : [],
-    transactions: housing?.strategies?.find(s => s.id === housing.activeStrategyId)?.transactions ?? [],
+    transactions: strategy?.transactions ?? [],
+    housingAssumptions: strategy?.assumptions,
   }
 }
 

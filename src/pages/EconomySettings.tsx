@@ -4,13 +4,16 @@ import { Modal } from '../components/Modal'
 import { AdvancedSettings } from '../components/SettingsEditor'
 import { economyFields, type EconomyRates, type ProjectionSettings } from '../domain/wealth'
 import { validMonth } from '../storage/financeValidation'
+import AssumptionField, { assumptionExamples } from '../components/AssumptionField'
 
 export function RateFields({ rates, onChange, omitBase = false }: {
   rates: EconomyRates; onChange: (rates: EconomyRates) => void; omitBase?: boolean
 }) {
   return <div className="form-grid">{(Object.keys(economyFields) as (keyof EconomyRates)[])
     .filter(key => !omitBase || key !== 'salary' && key !== 'inflation')
-    .map(key => <DecimalField key={key} {...economyFields[key]} value={rates[key] ?? null} hint="비우면 기존 기준 사용"
+    .map(key => <AssumptionField key={key} {...economyFields[key]} value={rates[key] ?? null} alwaysEditable
+      examples={key === 'investment' ? assumptionExamples.investment : key === 'salary' ? assumptionExamples.salary
+        : key === 'variableLoan' ? assumptionExamples.interest : assumptionExamples.inflation}
       onChange={value => {
         const next = { ...rates }
         if (value === null) delete next[key]

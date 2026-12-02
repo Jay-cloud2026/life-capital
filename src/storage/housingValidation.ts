@@ -65,8 +65,20 @@ export function parseHousing(raw: unknown): HousingData {
   const purchaseAge = s.purchaseAge == null ? null : n(s.purchaseAge, 1, 120)
   if (purchaseAge !== null && !Number.isInteger(purchaseAge)) throw new Error('매수 희망 나이는 정수로 입력하세요.')
   const targetApartmentId = s.targetApartmentId == null ? null : str(s.targetApartmentId, 100)
+  const loanOffers = h.loanOffers === undefined ? undefined : (() => {
+    if (!Array.isArray(h.loanOffers) || h.loanOffers.length > 20) throw new Error('내 대출 조건은 최대 20개까지 저장할 수 있어요.')
+    const ids = new Set<string>()
+    return h.loanOffers.map(raw => {
+      const offer = obj(raw)
+      const id = str(offer.id, 100), name = str(offer.name, 100)
+      const years = n(offer.years, 1, 50), cap = n(offer.cap, 1)
+      if (!id || ids.has(id) || !name.trim() || !Number.isInteger(years) || !Number.isSafeInteger(cap)) throw new Error('저장할 대출 이름·기간·금액을 확인하세요.')
+      ids.add(id)
+      return { id, name, years, cap, rate: n(offer.rate, 0, 30), ltv: nullable(offer.ltv, 0, 100) }
+    })
+  })()
   return {
-    apartments, strategies, activeStrategyId, settings: {
+    apartments, strategies, activeStrategyId, ...(loanOffers ? { loanOffers } : {}), settings: {
       annualIncome: nullable(s.annualIncome), ltv: nullable(s.ltv, 0, 100), dsr: nullable(s.dsr, 0, 100), dti: nullable(s.dti, 0, 100),
       annualExistingService: nullable(s.annualExistingService), annualExistingMortgageService: nullable(s.annualExistingMortgageService), annualOtherDebtInterest: nullable(s.annualOtherDebtInterest),
       annualRate: nullable(s.annualRate, 0, 100), stressRateAdd: nullable(s.stressRateAdd, 0, 100), months,

@@ -51,7 +51,7 @@ export default function StrategySettings({ value, onChange, base, user }: {
     <AdvancedSettings label="주거 계획·인생 이벤트">
       <SelectField label="전략의 주거 계획" value={value.housing === undefined ? 'base' : value.housing.transactions.length === 0 ? 'none' : 'copied'} onChange={v => {
         const picked = housing.find(plan => plan.id === v)
-        onChange({ housing: picked ? { name: picked.name, transactions: structuredClone(picked.transactions) } : v === 'none' ? { name: '주거 변경 없음', transactions: [] } : undefined })
+        onChange({ housing: picked ? structuredClone({ name: picked.name, transactions: picked.transactions, assumptions: picked.assumptions }) : v === 'none' ? { name: '주거 변경 없음', transactions: [] } : undefined })
       }}>
         <option value="base">공통 기준의 주거 계획</option><option value="none">주거 변경 없음 · 기존 주거비 유지</option>
         {value.housing?.transactions.length ? <option value="copied">저장된 계획 · {value.housing.name}</option> : null}

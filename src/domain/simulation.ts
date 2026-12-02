@@ -3,7 +3,7 @@ import type { FinanceData } from './finance'
 import type { EconomyRates, WealthData } from './wealth'
 import { createHousing, type HousingData } from './housing'
 import { createAnalysis, type AnalysisSettings } from './analysis'
-import type { HousingTransaction } from './transactions'
+import type { HousingAssumptions, HousingTransaction } from './transactions'
 
 export interface LifeEvent {
   id: string
@@ -27,7 +27,7 @@ export interface ScenarioAdjustments {
   economy?: EconomyRates
   cashReserve?: number
   allocation?: CashAllocation
-  housing?: { name: string; transactions: HousingTransaction[] }
+  housing?: { name: string; transactions: HousingTransaction[]; assumptions?: HousingAssumptions }
   events?: LifeEvent[]
   stress?: AnalysisSettings['stress']
 }
@@ -51,6 +51,7 @@ export interface SimulationBase {
   wealth: WealthData
   events: LifeEvent[]
   transactions: HousingTransaction[]
+  housingAssumptions?: HousingAssumptions
   liveSources?: boolean
 }
 export interface Goal {

@@ -6,7 +6,7 @@ import { parseEconomy, parseWealth } from './wealthValidation'
 import { createHousing } from '../domain/housing'
 import { createAnalysis } from '../domain/analysis'
 import { parseHousing } from './housingValidation'
-import { parseTransactions } from './transactionValidation'
+import { parseHousingAssumptions, parseTransactions } from './transactionValidation'
 import { createMonteCarlo } from '../domain/monteCarlo'
 import { parseHistory } from './historyValidation'
 
@@ -57,10 +57,12 @@ function parseBase(raw: unknown): SimulationBase {
   const b = obj(raw)
   if (b.liveSources !== undefined && typeof b.liveSources !== 'boolean') throw new Error('비교 기준의 집계 방식을 확인하세요.')
   return { profile: parseProfile(b.profile), finance: parseFinance(b.finance), wealth: parseWealth(b.wealth), events: list(b.events, 500, parseEvent),
-    transactions: b.transactions === undefined ? [] : parseTransactions(b.transactions), liveSources: b.liveSources as boolean | undefined }
+    transactions: b.transactions === undefined ? [] : parseTransactions(b.transactions), liveSources: b.liveSources as boolean | undefined,
+    ...(b.housingAssumptions === undefined ? {} : { housingAssumptions: parseHousingAssumptions(b.housingAssumptions) }) }
 }
 function parseScenario(r: Record<string, unknown>): Scenario {
   const a = obj(r.adjustments)
+  const housing = a.housing === undefined ? undefined : obj(a.housing)
   const id = text(r.id)
   if (id === 'baseline') throw new Error('기준 시나리오 ID는 예약되어 있습니다.')
   return {
@@ -76,7 +78,8 @@ function parseScenario(r: Record<string, unknown>): Scenario {
       ...(a.allocation === undefined ? {} : { allocation: parseAllocation(a.allocation) }),
       ...(a.events === undefined ? {} : { events: list(a.events, 500, parseEvent) }),
       ...(a.stress === undefined ? {} : { stress: parseStress(a.stress) }),
-      ...(a.housing === undefined ? {} : { housing: { name: text(obj(a.housing).name), transactions: parseTransactions(obj(a.housing).transactions) } }),
+      ...(housing === undefined ? {} : { housing: { name: text(housing.name), transactions: parseTransactions(housing.transactions),
+        ...(housing.assumptions === undefined ? {} : { assumptions: parseHousingAssumptions(housing.assumptions) }) } }),
     },
   }
 }

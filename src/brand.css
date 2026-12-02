@@ -107,6 +107,11 @@ h2 { font-size: 16px; font-weight: 600; letter-spacing: -.5px; }
 .guided-loans > div { min-width: 0; padding: 14px; border: 1px solid var(--line); border-radius: 6px; }
 .guided-loans h4 { margin: 0 0 6px; }
 .guided-loans p { margin-block: 7px; overflow-wrap: anywhere; }
+.home-plan-results { margin-top: 24px; scroll-margin-top: 85px; }
+.home-plan-metrics { margin: 18px 0; }
+.home-plan-metrics > div { border-top: 1px solid var(--line); padding: 10px 0; min-width: 0; }
+.home-plan-metrics dt { color: var(--secondary); }
+.home-plan-metrics dd { margin: 3px 0 0; font-weight: 650; overflow-wrap: anywhere; }
 .breadcrumb { min-width: 0; }
 .breadcrumb strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .composition-list strong { font-weight: 500; }
