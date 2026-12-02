@@ -16,14 +16,16 @@ import WorkSchedulePanel from './WorkSchedulePanel'
 import WithholdingPanel from './WithholdingPanel'
 import DependentEligibilityPanel from './DependentEligibilityPanel'
 import MonthlyWorkForm from './MonthlyWorkForm'
+import { payrollHistory } from '../engines/payrollImport'
+import { payrollFields, payrollKinds, type PayrollField } from '../domain/payroll'
 import './salary.css'
 
-type Props = { finance: FinanceData; profile: Profile; wealth: WealthData; hidden: boolean; onChange: (value: FinanceData) => boolean; onEditProfile: () => void; onGrowthSettings: () => void }
+type Props = { finance: FinanceData; profile: Profile; wealth: WealthData; hidden: boolean; onChange: (value: FinanceData) => boolean; onEditProfile: () => void; onGrowthSettings: () => void; onImport: () => void }
 const tabs = [['pay', '급여 설정'], ['work', '월별 근무'], ['bonus', '성과급'], ['strategy', '근무 전략']] as const
 const modeLabels = { direct: '실수령액 직접 입력', gross: '월급제 (기존 설정)', monthly: '월급제', annual: '연봉제', hourly: '시급제', detailed: '상세 급여명세서' }
 const basisOptions = <><option value="fixed">고정 금액</option><option value="hourly">시급 × 시간</option><option value="basePercent">월 기본급 비율</option><option value="annualPercent">계약 연봉 비율</option></>
 
-export default function SalaryPage({ finance, profile, wealth, hidden, onChange, onEditProfile, onGrowthSettings }: Props) {
+export default function SalaryPage({ finance, profile, wealth, hidden, onChange, onEditProfile, onGrowthSettings, onImport }: Props) {
   const [tab, setTab] = useState<string>('pay')
   const [month, setMonth] = useState(thisMonth)
   const [rule, setRule] = useState<PayRule | null>(null)
@@ -34,6 +36,9 @@ export default function SalaryPage({ finance, profile, wealth, hidden, onChange,
   const [target, setTarget] = useState<number | null>(null)
   const [strategyHours, setStrategyHours] = useState<number | null>(null)
   const [showCompany, setShowCompany] = useState(false)
+  const [removePayroll, setRemovePayroll] = useState('')
+  const payroll = finance.payroll ?? []
+  const history = payrollHistory(payroll)
   const s = finance.salary
   const result = calculateSalary(s, profile, month)
   const basis = salaryBasis(s, profile)
@@ -47,7 +52,7 @@ export default function SalaryPage({ finance, profile, wealth, hidden, onChange,
   const requiredHours = target !== null && strategyType ? solveExtraHours(target, strategyType, s, month) : null
   const activeBonus = s.bonuses.filter(b => b.payMonth.slice(0, 4) === month.slice(0, 4)).sort((a, b) => a.payMonth.localeCompare(b.payMonth))
   const bonusPreview = bonus && calculateBonus(bonus, 'neutral', s, profile)
-  const newBonus = () => setBonus({ id: newId(), name: '', payMonth: month, basis: 'fixed', conservative: null, neutral: null, optimistic: null, withholdingPercent: null, probabilityPercent: null, confirmed: false, includedInBase: false })
+  const newBonus = (reference: number | null = null) => setBonus({ id: newId(), name: reference === null ? '' : '과거 평균 성과급 가정', payMonth: month, basis: 'fixed', conservative: reference, neutral: reference, optimistic: reference, withholdingPercent: null, probabilityPercent: null, confirmed: false, includedInBase: false })
   const bonusTable = <div className="table-scroll"><table><thead><tr><th>항목 / 구분</th><th>지급월</th><th>세전</th><th>세후 추정</th><th>설정</th></tr></thead><tbody>{activeBonus.map(b => {
     const payout = calculateBonus(b, s.bonusScenario, s, profile)
     return <tr key={b.id}><td>{b.name} <span className="tag">{b.confirmed ? '확정' : '예상'}</span>{(b.includedInBase || result.extrasIncluded) && <small className="cell-detail">급여에 이미 포함 · 추가 합산 안 함</small>}</td><td>{b.payMonth}</td><td>{moneyValue(payout.gross)}</td><td>{moneyValue(payout.net)}</td><td><button className="text-button" onClick={() => setBonus({ ...b })}>수정</button><button className="icon-button" aria-label={`${b.name} 삭제`} onClick={() => setDeleteTarget({ kind: 'bonus', id: b.id })}><Trash2 size={14} /></button></td></tr>
@@ -70,9 +75,33 @@ export default function SalaryPage({ finance, profile, wealth, hidden, onChange,
   if (hidden) return <PrivacyCover />
 
   return <div className="finance-workspace">
+    <section className="panel editor-panel">
+      <div className="inline-heading"><div><h2>급여 서류로 자동 등록</h2><p className="small-note">브라우저에서 읽고 확인한 금액만 저장합니다.</p></div>
+        <button className="button secondary" type="button" onClick={onImport}>서류로 자동 등록</button></div>
+      {!!payroll.length && <AdvancedSettings label="과거 급여·성과급 기록">
+        <p>연평균 급여 증가율 {history.growth === null ? '자료 부족' : `${history.growth.toFixed(2)}%`} · 연간 평균 성과급 {moneyValue(history.averageBonus)}</p>
+        <p className="small-note">완료된 연도의 연간 총급여 또는 12개월 명세서를 비교합니다. 원천징수 총급여에 월 급여를 더하지 않습니다. 성과급은 연간 확인값으로 평균을 계산합니다.</p>
+        <div className="button-row"><button type="button" className="text-button" onClick={onGrowthSettings}>미래 자산의 급여 가정 수정</button>
+          {history.averageBonus !== null && <button type="button" className="text-button" onClick={() => newBonus(history.averageBonus)}>과거 평균으로 성과급 가정 만들기</button>}</div>
+        <div className="table-scroll"><table><thead><tr><th>연도</th><th>실제 연간 총급여</th><th>계약 연봉</th><th>확인한 성과급</th><th>월 명세서</th></tr></thead><tbody>
+          {history.totals.map(row => <tr key={row.year}><td>{row.year}</td><td>{moneyValue(row.gross)}</td><td>{moneyValue(row.contract)}</td>
+            <td>{moneyValue(row.bonus)}{row.bonus !== null && !row.bonusComplete && ' · 일부'}</td><td>{row.months}개월</td></tr>)}
+        </tbody></table></div>
+        {payroll.map(record => <details key={record.fingerprint} className="advanced"><summary>{record.period} · {payrollKinds[record.kind]}</summary>
+          <dl>{(Object.entries(record.values) as [PayrollField, number][]).map(([field, value]) => <div key={field}><dt>{payrollFields[field]}</dt><dd>{moneyValue(value)}</dd></div>)}</dl>
+          <button className="text-button" type="button" onClick={() => setRemovePayroll(record.fingerprint)}>이 급여 서류 기록 삭제</button>
+        </details>)}
+      </AdvancedSettings>}
+    </section>
     <div className="finance-controls"><div className="page-tabs" aria-label="급여 세부 메뉴">{tabs.map(([id, title]) => <button key={id} className={tab === id ? 'selected' : ''} aria-pressed={tab === id} onClick={() => setTab(id)}>{title}</button>)}</div>
       <label className="month-picker"><span>계산 월</span><input aria-label="급여 계산 월" type="month" value={month} onChange={e => { if (validMonth(e.target.value)) setMonth(e.target.value) }} /></label>
     </div>
+    {removePayroll && <Modal title="이 급여 기록을 삭제할까요?" onClose={() => setRemovePayroll('')}>
+      <div className="form-body"><p>서류에서 저장한 과거 기록을 지웁니다. 이미 선택해 적용한 월급 기준과 미래 가정은 기존 설정에서 따로 수정할 수 있어요.</p></div>
+      <div className="modal-footer"><button className="button danger" type="button" onClick={() => {
+        if (onChange({ ...finance, payroll: payroll.filter(record => record.fingerprint !== removePayroll) })) setRemovePayroll('')
+      }}>급여 기록 삭제</button></div>
+    </Modal>}
     <div className="finance-results">
       <FinanceMetric label="월 예상 실수령액" value={result.net} hidden={hidden} note={`성과급 포함 · 일반 급여 세후 ${moneyValue(result.regularNet)}`} />
       <FinanceMetric label="월 예상 급여 · 세전" value={result.regularGross} hidden={hidden} note="기본급 + 수당 · 성과급 별도" />
@@ -180,7 +209,7 @@ export default function SalaryPage({ finance, profile, wealth, hidden, onChange,
       </AdvancedSettings></section>
     </>}
 
-    {tab === 'bonus' && <section className="panel editor-panel"><div className="inline-heading"><div><h2>성과급</h2><p className="small-note">{month.slice(0, 4)}년 등록 {activeBonus.length}건 · 지급월의 현금흐름에 반영</p></div><button className="button primary" onClick={newBonus}><Plus size={15} />성과급 추가</button></div>
+    {tab === 'bonus' && <section className="panel editor-panel"><div className="inline-heading"><div><h2>성과급</h2><p className="small-note">{month.slice(0, 4)}년 등록 {activeBonus.length}건 · 지급월의 현금흐름에 반영</p></div><button className="button primary" onClick={() => newBonus()}><Plus size={15} />성과급 추가</button></div>
       {activeBonus.length > 0 && bonusTable}
       {activeBonus.length > 0 && <AdvancedSettings label="성과급 시나리오">
       <SelectField label="성과급 계산 시나리오" value={s.bonusScenario} onChange={v => setSalary({ bonusScenario: v as SalarySettings['bonusScenario'] })}><option value="conservative">보수적</option><option value="neutral">중립적</option><option value="optimistic">낙관적</option></SelectField>

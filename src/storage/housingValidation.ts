@@ -2,6 +2,8 @@ import type { Apartment, HousingData } from '../domain/housing'
 import { validDate } from './financeValidation'
 import { parseHousingStrategies } from './transactionValidation'
 import { apartmentKey } from '../domain/propertyMarket'
+import { parsePropertyPrice } from './propertyPriceValidation'
+import { districts } from '../domain/propertyRegions'
 
 function obj(raw: unknown): Record<string, unknown> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('부동산 데이터 구조를 확인하세요.')
@@ -46,7 +48,11 @@ export function parseHousing(raw: unknown): HousingData {
     const name = str(a.name)
     if (!name.trim()) throw new Error('아파트 이름을 입력하세요.')
     const area = n(a.area, 0.01, 500)
-    const entry = { id, name, address: str(a.address), area, updatedAt, dataKind: a.dataKind, prices, lowGrowth: growth[0], baseGrowth: growth[1], highGrowth: growth[2] } satisfies Apartment
+    const region = a.region === undefined ? undefined : str(a.region, 5)
+    if (region && !districts.some(item => item.code === region)) throw new Error('아파트 지역을 확인하세요.')
+    const entry = { id, name, address: str(a.address), area, updatedAt, dataKind: a.dataKind, prices, lowGrowth: growth[0], baseGrowth: growth[1], highGrowth: growth[2],
+      ...(region ? { region } : {}), ...(a.planningPrice === undefined ? {} : { planningPrice: parsePropertyPrice(a.planningPrice) }),
+    } satisfies Apartment
     if (a.market === undefined) return entry
     const rawMarket = obj(a.market)
     const market = { region: str(rawMarket.region, 5), neighborhood: str(rawMarket.neighborhood), lot: str(rawMarket.lot), name: str(rawMarket.name) }

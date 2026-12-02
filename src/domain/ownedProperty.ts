@@ -20,6 +20,7 @@ export interface OwnedPropertySeed {
   address: string
   area: number
   estimate: MarketEstimate | null
+  presalePrice?: number
 }
 
 export interface PropertyUse {
@@ -36,6 +37,7 @@ export interface OwnedProperty extends PropertyUse {
   area: number
   sharePercent: number
   purchasePrice: number
+  presalePrice?: number
   acquiredOn: string
   currentPrice: number
   priceUpdatedAt: string

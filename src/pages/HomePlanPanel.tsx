@@ -1,10 +1,13 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
-import type { Apartment, LoanOffer, PricePoint } from '../domain/housing'
+import type { Apartment, LoanOffer } from '../domain/housing'
+import type { PropertyPrice } from '../domain/propertyPrice'
+import type { planningPrices } from '../lib/planningPrices'
+import type { readPropertyCache } from '../lib/propertyApi'
 import type { UserData } from '../domain/types'
 import type { HousingAssumptions, HousingStrategy, HousingTransaction } from '../domain/transactions'
 import { shareOf } from '../domain/ownedProperty'
 import { financialOverview } from '../engines/financialLedger'
-import { assessHousingLoans, compareMortgage, compareQuotedLoan, houseCount, knownRegulatedAtPurchase, mortgageDebt, policyCheckedOn, policySources } from '../engines/housingPolicy'
+import { assessHousingLoans, collateralProducts, compareMortgage, compareQuotedLoan, houseCount, knownRegulatedAtPurchase, mortgageDebt, policyCheckedOn, policySources, type CollateralProduct } from '../engines/housingPolicy'
 import { acquisitionPlan, ACQUISITION_SOURCE, brokerCeiling, BROKER_SOURCE, CAPITAL_GAINS_SOURCE, FIRST_HOME_SOURCE, ONE_HOME_SOURCE, salePlan, type Answer } from '../engines/propertyTax'
 import { shiftMonth } from '../engines/salary'
 import { favoriteReference } from '../lib/propertyFavorites'
@@ -17,6 +20,7 @@ import HousingGrowthFields from '../components/HousingGrowthFields'
 import { planWithoutPurchase, projectHomePlan, purchaseTiming } from '../engines/homePlan'
 import { validDate } from '../storage/financeValidation'
 import { annuityPayment } from '../engines/loan'
+import PropertyPricePanel, { PriceDetails } from './PropertyPricePanel'
 
 const ProjectionChart = lazy(() => import('../components/ProjectionChart'))
 
@@ -26,8 +30,9 @@ function Question({ label, value, onChange }: { label: string; value: Answer; on
   </SelectField>
 }
 
-export default function HomePlanPanel({ user, apartment, quote, sellingId, onSelect, onSell, onMarket, onProfile, onFinance, onApply, onOffers }: {
-  user: UserData; apartment?: Apartment; quote: PricePoint | null; sellingId: string
+export default function HomePlanPanel({ user, apartment, prices, priceCache, onPriceCache, onPrice, sellingId, onSelect, onSell, onMarket, onProfile, onFinance, onApply, onOffers }: {
+  user: UserData; apartment?: Apartment; prices: ReturnType<typeof planningPrices> | null; sellingId: string
+  priceCache: ReturnType<typeof readPropertyCache>; onPriceCache: (cache: ReturnType<typeof readPropertyCache>) => void; onPrice: (value: PropertyPrice) => boolean
   onSelect: (id: string) => void; onSell: (id: string) => void; onMarket: () => void; onProfile: () => void
   onFinance: (page: 'assets' | 'cashflow' | 'loans' | 'projection') => void
   onApply: (plan: HousingStrategy) => boolean
@@ -56,7 +61,7 @@ export default function HomePlanPanel({ user, apartment, quote, sellingId, onSel
   const [otherSales, setOtherSales] = useState<Answer>('')
   const [otherCosts, setOtherCosts] = useState<number | null>(null)
   const [salePrice, setSalePrice] = useState<number | null>(null)
-  const [buyPrice, setBuyPrice] = useState<number | null>(null)
+  const [collateral, setCollateral] = useState<Partial<Record<CollateralProduct, number>>>({})
   const [actualBroker, setActualBroker] = useState<number | null>(null)
   const [manualRegion, setManualRegion] = useState('')
   const [saleBrokerOverride, setSaleBrokerOverride] = useState<number | null>(null)
@@ -78,13 +83,21 @@ export default function HomePlanPanel({ user, apartment, quote, sellingId, onSel
   const selectedAccount = holdings.find(account => account.id === sellingId)
   const owned = selectedAccount?.ownedProperty
   const currentPrice = salePrice ?? owned?.currentPrice ?? null
-  const price = buyPrice ?? quote?.price ?? null
-  const automaticRegion = apartment && favoriteReference(apartment)?.region
+  const priceBasis = prices?.selected ?? null
+  const price = priceBasis?.price ?? null
+  const automaticRegion = apartment && (favoriteReference(apartment)?.region ?? apartment.region)
   const region = automaticRegion || manualRegion
   const homes = houseCount(user)
   const needsFutureConsent = date > today || date > '2026-12-31'
   const loanAsOf = date > '2026-12-31' && futureAccepted ? policyCheckedOn : date
-  const loan = apartment && price ? assessHousingLoans(user, { region, price, area: apartment.area }, loanAsOf, years, quotedBankRate ?? bankRate ?? 5, includeSale && !!owned) : null
+  const loan = apartment ? assessHousingLoans(user, { region, price, area: apartment.area, collateral }, loanAsOf, years, quotedBankRate ?? bankRate ?? 5, includeSale && !!owned) : null
+  const hasCollateral = (id: string): id is CollateralProduct => collateralProducts.some(item => item === id)
+  function collateralFor(id: string) {
+    const value = hasCollateral(id) ? collateral[id] : undefined
+    // For policy purchase loans keep LTV within the smaller of purchase and evaluation.
+    return value !== undefined && price !== null && ['hf', 'didimdol', 'newlywed', 'baby'].includes(id)
+      ? Math.min(price, value) : value ?? price
+  }
   const existing = useMemo(() => mortgageDebt(user, today.slice(0, 7), includeSale ? sellingId : ''), [user, today, sellingId, includeSale])
   const overview = useMemo(() => financialOverview(user, today.slice(0, 7)), [user, today])
   const monthlyRoom = overview.budget.surplus === null ? null : Math.max(0, overview.budget.surplus - (includeSale ? owned?.monthlyRent ?? 0 : 0))
@@ -120,8 +133,8 @@ export default function HomePlanPanel({ user, apartment, quote, sellingId, onSel
   const assumedRatio = storedOffer ? storedOffer.ltv : ltv ?? product?.ltv ?? null
   const quoteRatio = productCap === undefined ? assumedRatio : Math.min(assumedRatio ?? 100, product?.ltv ?? 100)
   const comparison = shownProduct && loan && price && rate !== null ? quoted ?
-    termsAllowed && offerConfirmed === 'yes' ? compareQuotedLoan({ rate, cap, ratio: quoteRatio }, price, years, monthlyRoom, cash, totalCost) : null
-    : compareMortgage(shownProduct, price, shownProduct.id === 'bank' ? loan.personalIncome : loan.familyIncome, existing, years, monthlyRoom, cash, totalCost) : null
+    termsAllowed && offerConfirmed === 'yes' ? compareQuotedLoan({ rate, cap, ratio: quoteRatio }, price, years, monthlyRoom, cash, totalCost, collateralFor(shownProduct.id) ?? price) : null
+    : compareMortgage(shownProduct, price, shownProduct.id === 'bank' ? loan.personalIncome : loan.familyIncome, existing, years, monthlyRoom, cash, totalCost, collateralFor(shownProduct.id) ?? price) : null
   const purchaseCashOnly = loanId === 'cash'
   const beforeCosts = price !== null && totalCost !== null ? price + totalCost : null
   const limit = purchaseCashOnly ? 0 : comparison?.sustainable ?? null
@@ -138,7 +151,8 @@ export default function HomePlanPanel({ user, apartment, quote, sellingId, onSel
   const forecastEnd = shiftMonth(user.wealth.projection.startMonth, user.wealth.projection.months - 1)
   const dateOutsideForecast = !validDate(date) || month < currentMonth || month < user.wealth.projection.startMonth || month > forecastEnd
   const missing = [
-    !apartment || price === null || price <= 0 ? '매매 가격이 있는 관심 아파트를 선택하세요. 시세가 없으면 상세에서 가상 가격을 입력할 수 있어요.' : '',
+    !apartment ? '관심 아파트를 선택하세요. 시장에서 실거래가 없어도 등록할 수 있어요.'
+      : price === null ? '구매가격을 선택하거나 직접 입력하세요.' : '',
     purchaseTax === null ? tax.message : '',
     broker === null ? '중개비를 확인하지 못했어요. 알려진 약정 비용이 있으면 상세에 입력하세요.' : '',
     rawCash === null ? '자산 및 투자에서 바로 쓸 수 있는 입출금 잔액을 등록하세요.' : '',
@@ -158,7 +172,7 @@ export default function HomePlanPanel({ user, apartment, quote, sellingId, onSel
     if ((includeSale || sellOnly) && owned && selectedAccount && currentPrice && saleTax !== null && saleBroker !== null) {
       transactions.push({ ...transaction(`${id}-sell`, 'sell', selectedAccount.name, selectedAccount.id), price: shareOf(currentPrice, owned.sharePercent), costs: saleBroker, saleTax })
     }
-    if (!sellOnly && !missing.length && apartment && price && totalCost !== null && transactionCash !== null && limit !== null) {
+    if (!sellOnly && !missing.length && apartment && priceBasis && price && totalCost !== null && transactionCash !== null && limit !== null) {
       const buy = transaction(`${id}-buy`, 'buy', apartment.name, `home-${id}`)
       const amount = Math.min(limit, Math.max(0, Math.ceil(price + totalCost - transactionCash)))
       const newLoan = amount > 0 && product && rate !== null ? {
@@ -168,7 +182,9 @@ export default function HomePlanPanel({ user, apartment, quote, sellingId, onSel
         rateType: 'fixed' as const, rateChanges: [], method: 'annuity' as const, graceMonths: 0, extraMonthly: 0, extraPayments: [],
         prepaymentFeePercent: 0, prepaymentMode: 'reducePayment' as const,
       } : null
-      transactions.push({ ...buy, price, costs: totalCost, newLoan, reserve, annualGrowthPercent: apartment.baseGrowth ?? 0,
+      const appliedCollateral = product && hasCollateral(product.id) ? collateralFor(product.id) : null
+      transactions.push({ ...buy, price, priceBasis, costs: totalCost, newLoan, reserve, annualGrowthPercent: apartment.baseGrowth ?? 0,
+        ...(newLoan && appliedCollateral !== null && product ? { collateral: { price: appliedCollateral, assumed: !collateral[product.id as CollateralProduct] } } : {}),
         primaryResidence: !!replaceExpense || afterHousingCost !== null,
         replacesExpenseId: replaceExpense || null, monthlyHousingCost: afterHousingCost ?? 0 })
     }
@@ -202,7 +218,7 @@ export default function HomePlanPanel({ user, apartment, quote, sellingId, onSel
     <span className="eyebrow">HOME PLAN</span><h2 ref={inputRef} tabIndex={-1}>이 집을 사려면 얼마가 필요할까요?</h2>
     <p>저장한 아파트를 고르면 최근 가격과 내 재무정보를 연결합니다. 이 화면의 대출과 세금은 예상이며 실제 승인·납부액은 달라질 수 있어요.</p>
     <div className="form-grid">
-      <SelectField label="구매할 아파트" value={apartment?.id ?? ''} onChange={id => { onSelect(id); setBuyPrice(null); setActualBroker(null); setManualRegion(''); setOrdinary(''); setApplyDiscount(false) }}>
+      <SelectField label="구매할 아파트" value={apartment?.id ?? ''} onChange={id => { onSelect(id); setCollateral({}); setActualBroker(null); setManualRegion(''); setOrdinary(''); setApplyDiscount(false) }}>
         <option value="" disabled={housing.apartments.length > 0}>아파트를 먼저 저장해 주세요</option>
         {housing.apartments.map(item => <option key={item.id} value={item.id}>{item.name} · {item.area}㎡</option>)}
       </SelectField>
@@ -210,17 +226,30 @@ export default function HomePlanPanel({ user, apartment, quote, sellingId, onSel
     </div>
     <div className="button-row"><button className="button secondary" onClick={onMarket}>시장으로 가서 찾기</button>
       <button className="button secondary" onClick={onProfile}>내 프로필 확인</button></div>
-    {apartment && <p className="input-summary">최근 저장 가격 <strong>{money(quote?.price ?? null)}</strong> · {quote?.date ?? '매매 자료 없음'} · {apartment.address} · 전용 {apartment.area}㎡</p>}
+    {apartment && <p className="input-summary">{apartment.address} · 전용 {apartment.area}㎡</p>}
+    {apartment && prices && <PropertyPricePanel key={apartment.id} apartment={apartment} prices={prices} cache={priceCache} onCache={onPriceCache} onSelect={onPrice} />}
     {apartment && !automaticRegion && <SelectField label="아파트가 있는 시·군·구" value={manualRegion} onChange={setManualRegion}>
       <option value="">잘 모르겠어요</option>{districts.map(item => <option key={item.code} value={item.code}>{item.province} {item.label}</option>)}
     </SelectField>}
-    <p className="small-note">등록한 값: 세전 연 소득 {money(loan?.personalIncome ?? null)} · 입출금 잔액 {money(rawCash)} · 매달 남는 돈 {money(overview.budget.surplus)}{reserve > 0 && ` · 유지할 비상금 ${money(reserve)}`}</p>
+    <p className="small-note">등록한 값: 세전 연 소득 {money(loan?.personalIncome ?? null)}{loan?.reportedIncomeYear && ` (${loan.reportedIncomeYear}년 원천징수 총급여 참고)`} · 입출금 잔액 {money(rawCash)} · 매달 남는 돈 {money(overview.budget.surplus)}{reserve > 0 && ` · 유지할 비상금 ${money(reserve)}`}</p>
     {(available === null || overview.budget.surplus === null || existing === null) && <div className="button-row">
       {available === null && <button className="text-button" onClick={() => onFinance('assets')}>쓸 수 있는 입출금 잔액 등록</button>}
       {overview.budget.surplus === null && <button className="text-button" onClick={() => onFinance('cashflow')}>매달 들어오고 나가는 돈 확인</button>}
       {existing === null && <button className="text-button" onClick={() => onFinance('loans')}>기존 대출이나 ‘대출 없음’ 등록</button>}
     </div>}
     <h3>1. 대출 비교</h3>
+    {apartment && <p className="small-note">{price === null ? '가격 없이도 상품 조건을 볼 수 있어요. 금액 한도는 구매가격을 선택한 뒤 표시됩니다.' : '기관이 확인한 담보가격을 입력하지 않은 상품은 예상 매매가격으로 담보가를 가정한 비교입니다.'}</p>}
+    {loan && <AdvancedSettings label="기관에서 안내한 상품별 담보가격">
+      <p>금융기관에 확인한 평가액이 있는 상품만 입력하세요. 과거 실거래, 분양가, 공시가격이 심사에 자동 적용되지는 않습니다.</p>
+      <div className="form-grid">{loan.products.flatMap(item => {
+        const id = item.id
+        return hasCollateral(id) ? [<MoneyField key={id} label={`${item.name} 심사용 담보가격`} value={collateral[id] ?? null}
+          onChange={amount => setCollateral(previous => ({ ...previous, [id]: amount && amount > 0 ? amount : undefined }))} />] : []
+      })}</div>
+      <p className="small-note">보금자리론·디딤돌은 기관 기준에 따라 시세정보, 공시가격, 자격을 갖춘 신규 입주 단지의 분양가, 감정평가액 등을 확인합니다. 구입용 비교는 매매가격보다 높게 담보를 반영하지 않습니다.{' '}
+        <a href={policySources.hfAppraisal} target="_blank" rel="noreferrer">보금자리론 평가 기준</a> · <a href={policySources.didimdolAppraisal} target="_blank" rel="noreferrer">디딤돌 평가 기준</a>
+      </p>
+    </AdvancedSettings>}
     {loanAsOf !== date && <p className="notice">미래에 적용될 기준은 아직 알 수 없어, 현재 확인된 대출 조건과 금리를 가상 비교에 사용합니다.</p>}
     <div className="form-grid">
       <AssumptionField label="몇 년에 걸쳐 갚을까요?" value={yearsInput} onChange={setYears}
@@ -229,13 +258,14 @@ export default function HomePlanPanel({ user, apartment, quote, sellingId, onSel
         examples={assumptionExamples.interest} recommended={5} max={30} automatic="자동 · 연 5% 비교 예시" />
     </div>
     {loan ? <div className="form-grid guided-loans">{loan.products.slice(0, 2).map(item => {
-      const result = price && compareMortgage(item, price, item.id === 'bank' ? loan.personalIncome : loan.familyIncome, existing, years, monthlyRoom, cash, totalCost)
+      const result = price && compareMortgage(item, price, item.id === 'bank' ? loan.personalIncome : loan.familyIncome, existing, years, monthlyRoom, cash, totalCost, collateralFor(item.id) ?? price)
       return <div key={item.id}><h4>{item.name}</h4><strong>{item.status}</strong>
         <p className="small-note">{item.reasons.join(' ')}</p>
         {item.rate !== undefined && <p>{item.id === 'bank' ? quotedBankRate === null ? '예시 금리' : '직접 등록한 은행 제안 금리' : '공시 기본 금리'} 연 {item.rate}% · {years}년</p>}
         {item.rateRange && <p>공식 상품 안내 금리 {item.rateRange} · 실제 적용 금리 확인 필요</p>}
         {item.cap !== undefined && item.status !== '일반 조건 벗어남' && <p className="small-note">상품·규제 상한 {money(item.cap)}</p>}
         {result && <p>담보 기준 {money(result.priceLimit)} 이내 · 소득·대출 반영 {money(result.limit)}</p>}
+        {price !== null && hasCollateral(item.id) && <p className="small-note">비교에 사용한 담보가격 {money(collateralFor(item.id))} · {collateral[item.id] ? '기관 안내값을 반영한 입력' : '담보가 미확인 · 예상 매매가를 가정'}</p>}
         <AdvancedSettings label="공식 기준과 출처"><p>확인일 {policyCheckedOn}{item.id === 'hf' && ' · 2026년 12월 아낌e 기본금리(우대 제외)'}
           {item.ltv !== undefined && ` · 집값 대비 ${item.ltv}% (LTV)`}{item.ratio !== undefined && ` · 소득 대비 ${item.ratio}% (${item.ratioType?.toUpperCase()})`}
           {item.secondaryDti !== undefined && ` · 주택대출 중심 ${item.secondaryDti}% (DTI)`}
@@ -276,9 +306,8 @@ export default function HomePlanPanel({ user, apartment, quote, sellingId, onSel
       <p className="small-note">{tax.future && '현재 확인한 법령이 계속된다고 가정했습니다. '}취득세·지방교육세·면적에 따른 농어촌특별세를 포함합니다. 등기·이사 등은 별도예요.</p>
       {tax.confirmed && <Question label="첫 집 감면을 가상 계획에 넣을까요?" value={applyDiscount ? 'yes' : 'no'} onChange={answer => setApplyDiscount(answer === 'yes')} />}
     </div>}
-    <AdvancedSettings label="가격·중개비 직접 입력과 세금 기준">
-      <div className="form-grid"><MoneyField label="가상 구매할 가격 (비우면 저장 가격)" value={buyPrice} onChange={setBuyPrice} />
-        <MoneyField label="이미 협의한 구매 중개비" value={actualBroker} onChange={setActualBroker} />
+    <AdvancedSettings label="중개비 직접 입력과 세금 기준">
+      <div className="form-grid"><MoneyField label="이미 협의한 구매 중개비" value={actualBroker} onChange={setActualBroker} />
         <MoneyField label="이사·등기 등 넣을 추가 비용" value={buyExtra} onChange={setBuyExtra} /></div>
       <p className="small-note">2026-07-01 시행 지방세법 · {policyCheckedOn} 확인 · 한 채도 없는 개인의 일반 매매와 지분 100% 가정. 지방교육세는 감면 전 금액으로 보수적으로 추정합니다.
         {' '}<a href={ACQUISITION_SOURCE} target="_blank" rel="noreferrer">취득세 법령</a> · <a href={FIRST_HOME_SOURCE} target="_blank" rel="noreferrer">첫 집 감면</a> · <a href={BROKER_SOURCE} target="_blank" rel="noreferrer">서울 중개비</a></p>
@@ -361,6 +390,7 @@ export default function HomePlanPanel({ user, apartment, quote, sellingId, onSel
       <span className="eyebrow">RESULTS</span>
       <h3>주택 구매 결과</h3>
       <p className="small-note">조건을 바꾸면 결과가 바로 갱신됩니다. 대출 승인이 아닌 자금 계산입니다.</p>
+      {priceBasis && <PriceDetails value={priceBasis} />}
       {missing.length > 0 ? <div className="notice" role="status"><strong>계산하려면 아래 항목을 확인해 주세요.</strong><ul>{missing.map(item => <li key={item}>{item}</li>)}</ul></div>
         : <p className="notice" role="status">{shortfall === 0 ? '현재 입력 기준으로 구매 자금이 충분해요.' : `현재는 ${money(shortfall)}이 더 필요해요. 매수 시점을 늦추거나 더 낮은 가격의 집을 비교해 보세요.`}</p>}
       {!missing.length && month !== currentMonth && targetShortfall !== null && <p className="notice">

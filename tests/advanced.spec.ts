@@ -38,8 +38,8 @@ test('a housing purchase plan transforms cash into property without changing act
   await page.getByRole('textbox', { name: '주거 전략 이름', exact: true }).fill('가상 매수')
   await page.getByRole('button', { name: '주거 전략 저장', exact: true }).click()
   await page.getByRole('button', { name: '주거 거래 추가', exact: true }).click()
-  await page.getByText('관심 아파트 실거래가 사용', { exact: true }).click()
-  await page.getByLabel('가져올 관심 아파트 실거래가').selectOption('saved-apartment')
+  await page.getByText('관심 아파트에 선택한 구매가격 사용', { exact: true }).click()
+  await page.getByLabel('가져올 관심 아파트 구매가격').selectOption('saved-apartment')
   await expect(page.getByRole('textbox', { name: '매수 가격·보증금', exact: true })).toHaveValue('6,000,000')
   await page.getByRole('button', { name: '주거 거래 저장', exact: true }).click()
   await page.getByLabel('미래 자산에 적용할 주거 전략', { exact: true }).selectOption({ label: '가상 매수' })
@@ -49,6 +49,7 @@ test('a housing purchase plan transforms cash into property without changing act
   const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('life-capital:v4')!))
   expect(stored.user.wealth.accounts[0].value).toBe(10000000)
   expect(stored.user.wealth.accounts).toHaveLength(1)
+  expect(stored.user.simulation.housing.strategies[0].transactions[0].priceBasis).toMatchObject({ kind: 'trade', price: 6_000_000 })
 })
 test('the probability worker produces reproducible zero-volatility results from explicit inputs', async ({ page, isMobile }) => {
   await seed(page)

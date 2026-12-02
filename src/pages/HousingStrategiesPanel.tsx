@@ -4,7 +4,8 @@ import type { UserData } from '../domain/types'
 import type { SimulationData } from '../domain/simulation'
 import type { HousingStrategy, HousingTransaction } from '../domain/transactions'
 import type { Loan } from '../domain/wealth'
-import { favoriteObservations, favoriteReference, favoriteSalePrice } from '../lib/propertyFavorites'
+import { planningPrices } from '../lib/planningPrices'
+import { priceLabels } from '../domain/propertyPrice'
 import { readPropertyCache } from '../lib/propertyApi'
 import { currentOverrides, runProjection } from '../engines/projection'
 import { shiftMonth } from '../engines/salary'
@@ -83,13 +84,13 @@ export default function HousingStrategiesPanel({ user, onChange }: { user: UserD
     return { ...current, accountId, name: current.name || account?.name || '',
       ...(current.kind === 'sell' && property ? { costs: property.saleCosts, saleTax: property.saleTax } : {}) }
   }
-  const officialQuotes = useMemo(() => {
+  const plannedQuotes = useMemo(() => {
     const cache = readPropertyCache()
     return housing.apartments.flatMap(apartment => {
-      const point = favoriteSalePrice(apartment, favoriteObservations(favoriteReference(apartment), cache), true)
+      const point = planningPrices(apartment, user.wealth.accounts, cache).selected
       return point ? [{ apartment, point }] : []
     })
-  }, [housing.apartments])
+  }, [housing.apartments, user.wealth.accounts])
   return <div className="finance-workspace">
     <section className="panel editor-panel"><div className="inline-heading"><div><h2>주거 전략 · 매수와 갈아타기</h2><p className="small-note">같은 출발 자산·기간으로 월세/전세·지금/나중 매수·단계별 매도 후 매수를 비교합니다. 실제 계정은 수정하지 않습니다.</p></div><button className="button primary" disabled={strategies.length >= 20} onClick={() => setStrategyDraft({ id: newId(), name: '', transactions: [] })}><Plus size={15} />주거 전략 추가</button></div>
       <SelectField label="미래 자산에 적용할 주거 전략" value={housing.activeStrategyId ?? ''} onChange={v => updateHousing({ activeStrategyId: v || null })}><option value="">적용 안 함 (거래 없는 기준)</option>{strategies.map(s => <option value={s.id} key={s.id}>{s.name}</option>)}</SelectField>
@@ -126,29 +127,29 @@ export default function HousingStrategiesPanel({ user, onChange }: { user: UserD
       <SelectField label="주거 거래 종류" value={draft.kind} onChange={v => {
         const kind = v as Draft['kind']
         const acquiring = kind === 'buy' || kind === 'leaseIn'
-        setDraft(withTarget({ ...draft, kind, price: null, newLoan: null, loanAmount: 0, closeLoanIds: [], saleTax: 0, costs: 0,
+         setDraft(withTarget({ ...draft, kind, price: null, priceBasis: undefined, collateral: undefined, newLoan: null, loanAmount: 0, closeLoanIds: [], saleTax: 0, costs: 0,
           propertyUse: kind === 'changeUse' ? { ...defaultUse } : undefined }, acquiring ? `home-${draft.id}` : targets(kind)[0]?.id ?? ''))
       }}>{Object.entries(labels).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</SelectField>
       <TextField label="주거 거래 월" type="month" value={draft.month} onChange={month => setDraft({ ...draft, month })} />
       <TextField label="주거 거래 이름" value={draft.name} onChange={name => setDraft({ ...draft, name })} />
       {(draft.kind === 'sell' || draft.kind === 'leaseOut' || draft.kind === 'changeUse') && <SelectField label={draft.kind === 'changeUse' ? '이용 형태를 바꿀 보유 주택' : '매도·반환 대상 자산'} value={draft.accountId} onChange={id => setDraft(withTarget(draft, id))}><option value="">대상 선택</option>{targets(draft.kind).map(a => <option value={a.id} key={a.id}>{a.name}</option>)}</SelectField>}
       {draft.kind !== 'changeUse' && <MoneyField label={draft.kind === 'buy' || draft.kind === 'leaseIn' ? '매수 가격·보증금' : '매도·반환 금액 (빈칸이면 거래월 평가액)'} value={draft.price}
-        onChange={price => setDraft({ ...draft, price })} hint={draft.kind === 'sell' ? '공동 명의라면 본인 지분의 매도 대금만 입력하세요.' : undefined} />}
+         onChange={price => setDraft({ ...draft, price, priceBasis: undefined })} hint={draft.kind === 'sell' ? '공동 명의라면 본인 지분의 매도 대금만 입력하세요.' : undefined} />}
      </div>
      {draft.kind === 'changeUse' && draft.propertyUse && <><PropertyUseFields value={draft.propertyUse} onChange={patch => setDraft({ ...draft, propertyUse: { ...draft.propertyUse!, ...patch } })} />
        <p className="small-note">기존 임차 보증금과 새 보증금의 차액만 정산합니다. 입력한 종료 월에는 보증금을 반환하고 월세 수입이 끝납니다.</p></>}
-    {draft.kind === 'buy' && officialQuotes.length > 0 && <details className="advanced">
-      <summary>관심 아파트 실거래가 사용</summary>
-      <SelectField label="가져올 관심 아파트 실거래가" value="" onChange={id => {
-        const quote = officialQuotes.find(({ apartment }) => apartment.id === id)
+     {draft.kind === 'buy' && plannedQuotes.length > 0 && <details className="advanced">
+       <summary>관심 아파트에 선택한 구매가격 사용</summary>
+       <SelectField label="가져올 관심 아파트 구매가격" value="" onChange={id => {
+         const quote = plannedQuotes.find(({ apartment }) => apartment.id === id)
         if (!quote) return
         const label = `${quote.apartment.name} ${quote.apartment.area}㎡`
-        setDraft({ ...draft, price: quote.point.price, name: draft.name || `${label.slice(0, 74)} (${quote.point.date} 실거래 기준)` })
+         setDraft({ ...draft, price: quote.point.price, priceBasis: quote.point, name: draft.name || label.slice(0, 100) })
       }}>
-        <option value="">기준 실거래 선택</option>
-        {officialQuotes.map(({ apartment, point }) => <option key={apartment.id} value={apartment.id}>{apartment.name} · {apartment.area}㎡ · {point.date} · {fmt(point.price)}</option>)}
+         <option value="">기준 가격 선택</option>
+         {plannedQuotes.map(({ apartment, point }) => <option key={apartment.id} value={apartment.id}>{apartment.name} · {apartment.area}㎡ · {priceLabels[point.kind]} · {fmt(point.price)}</option>)}
       </SelectField>
-      <p className="small-note">선택한 과거 계약 금액을 이 가상 매수의 가정값으로 복사합니다. 저장 후 적용할 주거 전략을 선택하면 미래 자산에 반영됩니다.</p>
+       <p className="small-note">선택한 금액과 출처를 가상 매수에 복사합니다. 저장한 거래는 이후 새 실거래로 자동 변경되지 않습니다.</p>
     </details>}
     <AdvancedSettings label="거래 비용·현금 유지"><div className="form-grid">
       <MoneyField label="주거 거래 비용 합계" value={draft.costs} onChange={v => setDraft({ ...draft, costs: v ?? 0 })} />

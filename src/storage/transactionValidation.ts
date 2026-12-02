@@ -2,6 +2,7 @@ import type { HousingStrategy, HousingTransaction } from '../domain/transactions
 import { createWealth } from '../domain/wealth'
 import { parsePropertyUse, parseWealth } from './wealthValidation'
 import { validMonth } from './financeValidation'
+import { parsePropertyPrice } from './propertyPriceValidation'
 
 function obj(raw: unknown): Record<string, unknown> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('주택 거래 구조를 확인하세요.')
@@ -32,12 +33,17 @@ export function parseTransactions(raw: unknown): HousingTransaction[] {
     if (!['buy', 'sell', 'leaseIn', 'leaseOut', 'changeUse'].includes(String(t.kind))) throw new Error('지원하지 않는 주택 거래입니다.')
     if (typeof t.primaryResidence !== 'boolean') throw new Error('실거주 여부를 확인하세요.')
     const price = t.price === null ? null : number(t.price)
+    const priceBasis = t.priceBasis === undefined ? undefined : parsePropertyPrice(t.priceBasis)
+    const collateral = t.collateral === undefined ? undefined : obj(t.collateral)
+    if (priceBasis && priceBasis.price !== price || collateral && typeof collateral.assumed !== 'boolean') throw new Error('매수 가격과 담보가격의 출처를 확인하세요.')
     if ((t.kind === 'buy' || t.kind === 'leaseIn') && price === null) throw new Error('매수 가격/보증금을 입력하세요.')
     const propertyUse = t.propertyUse === undefined ? undefined : parsePropertyUse(t.propertyUse)
     if (t.kind === 'changeUse' && (!propertyUse || propertyUse.leaseEndMonth && propertyUse.leaseEndMonth <= month)) throw new Error('임대 전환 조건과 종료 월을 확인하세요.')
     return {
       id, month, accountId, kind: t.kind as HousingTransaction['kind'], name: text(t.name),
       price, costs: number(t.costs), saleTax: number(t.saleTax),
+      ...(priceBasis ? { priceBasis } : {}),
+      ...(collateral ? { collateral: { price: number(collateral.price, 1), assumed: collateral.assumed as boolean } } : {}),
       annualGrowthPercent: number(t.annualGrowthPercent, -100, 1000, false),
       newLoan: t.newLoan === null ? null : parseWealth({ ...createWealth(), loans: [t.newLoan] }).loans[0],
       closeLoanIds: ids(t.closeLoanIds), fundingAccountIds: ids(t.fundingAccountIds),

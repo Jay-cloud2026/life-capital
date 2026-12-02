@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { lazy, Suspense, useState, type FormEvent } from 'react'
 import { ArrowRight, ShieldCheck } from 'lucide-react'
 import type { PersonalProfile, Profile, UserData } from '../domain/types'
 import { districts, provinces, searchRegions } from '../domain/propertyRegions'
@@ -7,6 +7,9 @@ import { resolveBalances } from '../engines/financialLedger'
 import { money } from '../lib/format'
 import { AdvancedSettings } from './SettingsEditor'
 import { SelectField, TextField, todayLocal } from './FinanceFields'
+import type { PayrollImportChanges } from '../domain/payroll'
+
+const SmartImportPanel = lazy(() => import('../pages/SmartImportPanel'))
 
 export function NumberInput({ label, value, onChange, unit = '원', max = 1e14, hint }: {
   label: string; value: number | null; onChange: (n: number | null) => void
@@ -31,13 +34,15 @@ export function NumberInput({ label, value, onChange, unit = '원', max = 1e14, 
   </label>
 }
 
-export function ProfileForm({ user, onboarding, onSave, onSkip }: {
+export function ProfileForm({ user, onboarding, onSave, onSkip, onPayroll }: {
   user: UserData; onboarding?: boolean; onSave: (p: Profile, openingCash: number | null) => void; onSkip: () => void
+  onPayroll: (changes: PayrollImportChanges) => boolean
 }) {
   const { profile, wealth, finance } = user
   const [draft, setDraft] = useState<Profile>({ ...profile })
   const [openingCash, setOpeningCash] = useState<number | null>(null)
   const [marketSearch, setMarketSearch] = useState('')
+  const [smart, setSmart] = useState(false)
   const owned = wealth.accounts.filter(account => account.ownedProperty).length
   const { totalAssets, loanBalance } = resolveBalances(profile, wealth)
   const personal: PersonalProfile = draft.personal ?? {
@@ -55,10 +60,18 @@ export function ProfileForm({ user, onboarding, onSave, onSkip }: {
     e.preventDefault()
     onSave({ ...draft, personal }, openingCash)
   }
+  if (smart) return <Suspense fallback={<p className="form-body">서류 분석 준비 중…</p>}><SmartImportPanel user={user} onClose={() => setSmart(false)}
+    onApply={changes => {
+      if (!onPayroll(changes)) return false
+      setDraft(previous => ({ ...previous, ...(changes.contract === undefined ? {} : { annualSalary: changes.contract }),
+        ...(changes.net === undefined ? {} : { monthlyTakeHome: changes.net }) }))
+      return true
+    }} /></Suspense>
   return <form onSubmit={submit}>
     <div className="form-body">
       {onboarding && <div className="onboarding-brand"><strong className="wordmark">AFTR.</strong><p>오늘의 선택, 내일의 자산.</p></div>}
       <p className="muted form-intro">{onboarding ? '아는 것부터 시작하세요. 모든 항목은 선택이며, 나중에 바꿀 수 있습니다.' : '입력한 정보로 홈 지표를 계산합니다. 비워 둔 값은 0원으로 간주하지 않습니다.'}</p>
+      <button type="button" className="button secondary" onClick={() => setSmart(true)}>서류로 자동 등록</button>
       <h3 className="settings-basic-title">나에게 맞는 집 찾기</h3>
       <div className="form-grid">
         <SelectField label="만 나이" value={draft.age === null ? '' : String(draft.age)} onChange={value => set('age', value === '' ? null : Number(value))}><option value="">잘 모르겠어요 · 건너뛰기</option>{Array.from({ length: 121 }, (_, age) => <option key={age} value={age}>{age}세</option>)}</SelectField>

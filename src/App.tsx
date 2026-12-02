@@ -8,6 +8,7 @@ import {
 import { createDemoData, createEmptyState } from './domain/defaults'
 import type { AssetRecord, Profile, StoredState, Theme } from './domain/types'
 import type { FinanceData } from './domain/finance'
+import type { PayrollImportChanges } from './domain/payroll'
 import type { Apartment } from './domain/housing'
 import type { HousingStrategy } from './domain/transactions'
 import { assetBucket, createWealth, type WealthData } from './domain/wealth'
@@ -27,6 +28,7 @@ import { BrandLoading } from './components/BrandLoading'
 
 const AssetChart = lazy(() => import('./components/AssetChart'))
 const SalaryPage = lazy(() => import('./pages/SalaryPage'))
+const SmartImportPanel = lazy(() => import('./pages/SmartImportPanel'))
 const CashFlowPage = lazy(() => import('./pages/CashFlowPage'))
 const AssetsPage = lazy(() => import('./pages/AssetsPage'))
 const LoansPage = lazy(() => import('./pages/LoansPage'))
@@ -98,6 +100,7 @@ export default function App() {
   const [mobileOpen, setMobileOpen] = useState(false)
   const [desktopOpen, setDesktopOpen] = useState(false)
   const [editing, setEditing] = useState(false)
+  const [importingPayroll, setImportingPayroll] = useState(false)
   const [onboarding, setOnboarding] = useState(!loaded.state.user.onboardingDismissed && !loaded.error)
   const [confirm, setConfirm] = useState<'reset' | 'restore' | null>(null)
   const [pendingRestore, setPendingRestore] = useState<StoredState | null>(null)
@@ -267,6 +270,27 @@ export default function App() {
       return true
     } catch (error) {
       setToast(error instanceof Error ? error.message : '금융 설정을 확인해 주세요.')
+      return false
+    }
+  }
+  function applyPayroll(changes: PayrollImportChanges) {
+    const { records, net, base, contract, growth } = changes
+    const profile = { ...user.profile, ...(net === undefined ? {} : { monthlyTakeHome: net }), ...(contract === undefined ? {} : { annualSalary: contract }) }
+    const salary = { ...user.finance.salary, ...(net === undefined ? {} : { mode: 'direct' as const, directIncludesExtras: true, includesWork: true }),
+      ...(base === undefined ? {} : { baseSalary: base }),
+      ...(contract !== undefined && user.finance.salary.mode === 'annual' ? { annualGross: contract } : {}) }
+    try {
+      const finance = parseFinance({ ...user.finance, salary, payroll: records })
+      const wealth = growth === undefined ? user.wealth : parseWealth({ ...user.wealth, projection: {
+        ...user.wealth.projection, salaryGrowthPercent: growth, economy: { ...user.wealth.projection.economy, salary: growth },
+      } })
+      parseBackup(JSON.stringify({ ...state, user: { ...user, profile, finance, wealth } }))
+      if (demo) setDemoData(previous => ({ ...previous, profile, finance, wealth }))
+      else update(previous => ({ ...previous, user: { ...previous.user, profile, finance, wealth } }))
+      setToast('확인한 급여 정보를 반영했습니다.')
+      return true
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : '급여 기록을 확인하세요.')
       return false
     }
   }
@@ -475,11 +499,12 @@ export default function App() {
             </section>
           </div>
           <section className="next-banner"><div><span>THE NEXT VERSION OF YOU</span><h3>오늘의 선택이 만들어가는 미래의 나.</h3><p>일하는 시간부터 살고 싶은 집까지, 서로 다른 내일을 비교하세요.</p></div><button className="text-button" onClick={() => navigate('scenarios')}>내 선택 비교하기 <ArrowRight size={16} /></button></section>
-           <p className="dashboard-disclaimer">잔액은 등록한 실제 정보이고, 월·연간 현금흐름은 현재 급여·지출·약정 상환 기준의 예상입니다. 가상 주거 거래의 결과는 ‘미래 자산’에서 확인할 수 있습니다.</p>
+            <p className="dashboard-disclaimer">잔액은 등록한 실제 정보이고, 월·연간 현금흐름은 현재 급여·지출·약정 상환 기준의 예상입니다. 가상 주거 거래의 결과는 ‘미래 자산’에서 확인할 수 있습니다.</p>
+            {budget.actualPayroll !== null && <p className="small-note">서류로 확인한 이번 달의 실제 급여 수입 <strong>{fmt(budget.actualPayroll)}</strong> · 예상 수입과 별도</p>}
         </>}
 
         {(pageId === 'salary' || pageId === 'cashflow') && <Suspense fallback={<BrandLoading />}>
-          {pageId === 'salary' ? <SalaryPage key={demo ? 'demo' : 'real'} finance={user.finance} profile={p} wealth={user.wealth} hidden={privacy} onChange={setFinance} onEditProfile={edit} onGrowthSettings={() => navigate('projection')} /> : <CashFlowPage key={demo ? 'demo' : 'real'} user={user} hidden={privacy} onChange={setFinance} onEditProfile={edit} />}
+          {pageId === 'salary' ? <SalaryPage key={demo ? 'demo' : 'real'} finance={user.finance} profile={p} wealth={user.wealth} hidden={privacy} onChange={setFinance} onEditProfile={edit} onGrowthSettings={() => navigate('projection')} onImport={() => setImportingPayroll(true)} /> : <CashFlowPage key={demo ? 'demo' : 'real'} user={user} hidden={privacy} onChange={setFinance} onEditProfile={edit} />}
         </Suspense>}
         {['assets', 'loans', 'projection'].includes(pageId) && <Suspense fallback={<BrandLoading />}>
           {pageId === 'assets' ? <AssetsPage key={demo ? 'demo' : 'real'} wealth={user.wealth} profile={p} hidden={privacy} onChange={setWealth} onOwned={() => navigate('owned')} /> : pageId === 'loans' ? <LoansPage key={demo ? 'demo' : 'real'} wealth={user.wealth} hidden={privacy} onChange={setWealth} onHousing={() => navigate('housing')} /> : <ProjectionPage key={demo ? 'demo' : 'real'} user={user} hidden={privacy} onChange={setWealth} />}
@@ -539,7 +564,10 @@ export default function App() {
         </button>
       </nav>
     </div>
-    {(editing || onboarding) && <Modal title={onboarding ? '나의 첫 번째 재무 스페이스' : demo ? '데모 기본 정보' : '내 기본 정보'} onClose={() => onboarding ? skipOnboarding() : setEditing(false)} wide><ProfileForm user={user} onboarding={onboarding} onSave={saveProfile} onSkip={() => onboarding ? skipOnboarding() : setEditing(false)} /></Modal>}
+    {(editing || onboarding) && <Modal title={onboarding ? '나의 첫 번째 재무 스페이스' : demo ? '데모 기본 정보' : '내 기본 정보'} onClose={() => onboarding ? skipOnboarding() : setEditing(false)} wide><ProfileForm user={user} onboarding={onboarding} onSave={saveProfile} onPayroll={applyPayroll} onSkip={() => onboarding ? skipOnboarding() : setEditing(false)} /></Modal>}
+    {importingPayroll && !privacy && <Modal title="서류로 자동 등록 · Smart Import" onClose={() => setImportingPayroll(false)} wide>
+      <Suspense fallback={<p className="form-body">서류 분석 준비 중…</p>}><SmartImportPanel user={user} onApply={applyPayroll} onClose={() => setImportingPayroll(false)} /></Suspense>
+    </Modal>}
     {confirm && <Modal title={confirm === 'reset' ? '모든 데이터를 초기화할까요?' : '백업으로 복원할까요?'} onClose={() => { setConfirm(null); setPendingRestore(null) }}><div className="form-body"><p>{confirm === 'reset' ? '이 브라우저의 실제 금융정보, 월별 기록, 화면 설정이 삭제됩니다. 이 작업은 되돌릴 수 없습니다.' : '현재 실제 정보와 기록이 백업 내용으로 교체됩니다. 현재 데이터를 먼저 백업했는지 확인하세요.'}</p>{confirm === 'restore' && pendingRestore && <p className="muted">백업 기준: {new Date(pendingRestore.updatedAt).toLocaleString('ko-KR')} · 자산 기록 {pendingRestore.user.records.length}건</p>}</div><div className="modal-footer"><button className="button secondary" onClick={() => { setConfirm(null); setPendingRestore(null) }}>취소</button><button className={`button ${confirm === 'reset' ? 'danger' : 'primary'}`} onClick={performConfirm}>{confirm === 'reset' ? '전체 초기화' : '복원 실행'}</button></div></Modal>}
     {recordOpen && <Modal title={demo ? '데모 자산 기록 추가' : '월별 실제 자산 기록'} onClose={() => setRecordOpen(false)}><form onSubmit={e => { e.preventDefault(); saveRecord() }}><div className="form-body"><p className="muted">해당 월말에 직접 확인한 잔액을 입력하세요. 현재 기본 정보와는 별도로 저장됩니다.</p><label className="field"><span>기준 월</span><input aria-label="기준 월" type="month" required value={recordDraft.month} max={currentMonth} onChange={e => setRecordDraft(r => ({ ...r, month: e.target.value }))} /></label><NumberInput label="기록할 총자산" value={recordDraft.assets} onChange={assets => setRecordDraft(r => ({ ...r, assets }))} /><NumberInput label="기록할 총부채" value={recordDraft.debt} onChange={debt => setRecordDraft(r => ({ ...r, debt }))} /><p className="small-note">동일 월 기록은 덮어쓰지 않습니다. 예측 스냅샷이 아닌 사용자 확인 기록입니다.</p></div><div className="modal-footer"><button type="button" className="button secondary" onClick={() => setRecordOpen(false)}>취소</button><button type="submit" className="button primary" disabled={recordDraft.assets === null || recordDraft.debt === null}>기록 저장</button></div></form></Modal>}
     <div className="toast-region" role="status" aria-live="polite">{toast && <div className="toast"><Check size={16} />{toast}</div>}</div>

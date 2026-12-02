@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { MapPin, Search } from 'lucide-react'
-import { SelectField, TextField, thisMonth } from '../components/FinanceFields'
+import { DecimalField, SelectField, TextField, thisMonth } from '../components/FinanceFields'
+import { Modal } from '../components/Modal'
 import { apartmentKey, completePropertyMonth, contractMonths, nextPropertyQuery, normalizedName, observeApartment, propertyAreas, propertyMonthLabel, tenureMatches, tradeGroup } from '../domain/propertyMarket'
 import type { ApartmentReference, OfficialTrade, PropertyKind, PropertyPage, PropertyTenure } from '../domain/propertyMarket'
 import { districts, provinces, searchRegions } from '../domain/propertyRegions'
@@ -34,8 +35,10 @@ function restoreView(preferred = ''): MarketView {
   } catch { return fallback }
 }
 
-export default function OfficialPropertyPanel({ onToggleFavorite, favoriteKeys, initialSearch, preferredRegions = [], onOwn, valuationFor, onValuation }: {
+export default function OfficialPropertyPanel({ onToggleFavorite, onRegister, onPlan, favoriteKeys, initialSearch, preferredRegions = [], onOwn, valuationFor, onValuation }: {
   onToggleFavorite?: (reference: ApartmentReference, address: string, pages: PropertyPage[]) => 'saved' | 'removed' | null
+  onRegister?: (entry: { name: string; area: number; region: string; neighborhood: string; lot: string }, pages: PropertyPage[]) => boolean
+  onPlan?: () => void
   favoriteKeys?: ReadonlySet<string>
   initialSearch?: { name: string; area: number; reference?: ApartmentReference }
   preferredRegions?: string[]
@@ -64,6 +67,8 @@ export default function OfficialPropertyPanel({ onToggleFavorite, favoriteKeys, 
   const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState('')
   const [saved, setSaved] = useState('')
+  const [registered, setRegistered] = useState(false)
+  const [draft, setDraft] = useState<{ name: string; area: number | null; neighborhood: string; lot: string } | null>(null)
   const loader = useRef<AbortController | null>(null)
   const districtPages = useMemo(() => pages.filter(page => page.region === view.region), [pages, view.region])
   const monthKeys = contractMonths(view.end, view.period)
@@ -81,13 +86,17 @@ export default function OfficialPropertyPanel({ onToggleFavorite, favoriteKeys, 
     && (!area || row.area === Number(area)) && (!floor || row.floor === Number(floor)))
     .sort((a, b) => b.date.localeCompare(a.date))
   const selected = group ? filtered.find(row => tradeGroup(row) === group) : undefined
+  const knownComplexes = name.trim() ? [...new Map(districtPages.flatMap(page => page.rows)
+    .filter(row => !row.cancelled && tradeGroup(row) && normalizedName(row.name).includes(normalizedName(name))
+      && (!view.neighborhood || view.neighborhood === row.neighborhood) && (!area || Number(area) === row.area))
+    .map(row => [tradeGroup(row), row])).values()].slice(0, 12) : []
   const referenceFor = (row: OfficialTrade): ApartmentReference => ({
     region: view.region, name: row.name, neighborhood: row.neighborhood, lot: row.lot, area: row.area,
   })
   const isFavorite = (row: OfficialTrade) => favoriteKeys?.has(apartmentKey(referenceFor(row))) ?? false
   function toggle(row: OfficialTrade) {
     const result = onToggleFavorite?.(referenceFor(row), `${district.name} ${row.neighborhood} ${row.lot}`, districtPages)
-    setSaved(result === 'saved' ? '관심 아파트에 저장했습니다. 목록에서 최신 실거래를 확인할 수 있습니다.'
+    setSaved(result === 'saved' ? '관심 아파트에 저장했습니다. 매매 자료가 없어도 구매가격을 선택할 수 있습니다.'
       : result === 'removed' ? '관심 아파트에서 해제했습니다.' : '')
   }
 
@@ -98,6 +107,7 @@ export default function OfficialPropertyPanel({ onToggleFavorite, favoriteKeys, 
     setFailure('')
     setGroup('')
     setSaved('')
+    setRegistered(false)
     setShown(resultCount)
   }
 
@@ -120,11 +130,22 @@ export default function OfficialPropertyPanel({ onToggleFavorite, favoriteKeys, 
     setFailure('')
     try {
       await loadPropertyBatch({ endpoint, signal: controller.signal, pages, area: valuationFor ? undefined : view.quick,
-        limit: refresh ? 1 : undefined, retry: !refresh,
+        limit: refresh ? 1 : !valuationFor && kind === 'trade' && name.trim() ? 8 : undefined, retry: !refresh,
         next: collected => refresh ? { kind, region: view.region, month: monthKeys[0], page: 1 }
           : nextPropertyQuery(collected, kind, view.region, monthKeys),
         onPage: collected => { setPages(collected); setFiltersOpen(false) },
       })
+      // A named sale search can use older district pages even when recent results are empty.
+      if (!refresh && !valuationFor && kind === 'trade' && name.trim() && !controller.signal.aborted) {
+        const cached = readPropertyCache().pages
+        const matches = (records: PropertyPage[]) => records.some(page => page.kind === 'trade' && page.region === view.region
+          && page.rows.some(row => !row.cancelled && normalizedName(row.name) === normalizedName(name)
+            && (!view.neighborhood || row.neighborhood === view.neighborhood) && (!area || row.area === Number(area))))
+        if (!matches(cached)) await loadPropertyBatch({ endpoint, signal: controller.signal, pages: cached, limit: 4,
+          next: collected => matches(collected) ? null : nextPropertyQuery(collected, 'trade', view.region, contractMonths(view.end, 24)),
+          onPage: collected => setPages(collected),
+        })
+      }
     } catch (error) {
       if (!controller.signal.aborted) setFailure(propertyLoadError(error))
     } finally {
@@ -217,13 +238,52 @@ export default function OfficialPropertyPanel({ onToggleFavorite, favoriteKeys, 
       </div>
        {!endpoint && <p className="notice">현재 공식 실거래 조회를 사용할 수 없습니다. 이전에 확인한 자료는 계속 볼 수 있습니다.</p>}
       {failure && <p className="notice" role="alert">{failure}{marketPages.length > 0 && ' 이전 조회 결과는 유지됩니다.'}</p>}
-      <div className="market-filter">
+       <div className="market-filter">
         <TextField label="아파트 단지명 검색" value={name} required={false} placeholder="예: 세곡푸르지오" onChange={value => { setName(value); setShown(resultCount) }} />
         <details><summary>면적·층 필터</summary><div className="form-grid">
           <TextField label="전용면적 (㎡, 정확히 일치)" required={false} value={area} onChange={value => { setArea(value); setShown(resultCount) }} />
           <TextField label="층 (정확히 일치)" required={false} value={floor} onChange={value => { setFloor(value); setShown(resultCount) }} />
         </div></details>
-      </div>
+       </div>
+       {onRegister && <details className="advanced" open={name.trim() ? true : undefined}>
+         <summary>거래 없이 단지 찾기·등록</summary>
+         <p className="small-note">조회한 매매·전월세 자료에서 단지명과 면적을 찾습니다. 입주 예정이거나 목록에 없는 단지는 가격 없이 등록할 수 있어요.</p>
+         <p className="small-note"><a href="https://www.k-apt.go.kr/" target="_blank" rel="noreferrer">공동주택 단지 정보</a>{' · '}
+           <a href="https://www.applyhome.co.kr/" target="_blank" rel="noreferrer">신규 분양 모집공고</a></p>
+         {knownComplexes.length > 0 && <ul className="market-transactions" aria-label="단지 검색 결과">{knownComplexes.map(row =>
+           <li className="market-transaction" key={tradeGroup(row)}>
+             <div><strong>{row.name} · {row.area}㎡</strong><p>{row.neighborhood} {row.lot}</p></div>
+             <button className="text-button" type="button" onClick={() => {
+               if (onRegister({ ...referenceFor(row) }, districtPages)) { setRegistered(true); setSaved('관심 아파트에 저장했습니다.') }
+             }}>{row.name} 단지 등록</button>
+           </li>)}</ul>}
+         <div className="button-row">
+           <button type="button" className="button secondary" onClick={() => setDraft({
+             name: name.trim(), area: Number(area) > 0 && Number(area) <= 500 ? Number(area) : null, neighborhood: view.neighborhood, lot: '',
+           })}>가격 없이 관심 아파트 등록</button>
+           {registered && onPlan && <button className="text-button" type="button" onClick={onPlan}>이 단지의 구매가격 선택</button>}
+         </div>
+       </details>}
+       {draft && <Modal title="거래 없이 관심 아파트 등록" onClose={() => setDraft(null)}>
+         <form onSubmit={event => {
+           event.preventDefault()
+           if (draft.area === null || !draft.name.trim()) return
+           if (onRegister?.({ ...draft, name: draft.name.trim(), area: draft.area, lot: draft.lot.trim(), region: view.region }, districtPages)) {
+             setDraft(null); setRegistered(true); setSaved('관심 아파트에 저장했습니다.')
+           }
+         }}>
+           <div className="form-body">
+             <p>{district.name} · 지번을 알면 동일 단지의 과거 실거래를 연결할 수 있어요.</p>
+             <TextField label="등록할 단지명" value={draft.name} onChange={name => setDraft({ ...draft, name })} />
+             <DecimalField label="등록할 전용면적" unit="㎡" min={0.01} max={500} value={draft.area} onChange={area => setDraft({ ...draft, area })} />
+             <SelectField label="등록할 법정동" value={draft.neighborhood} onChange={neighborhood => setDraft({ ...draft, neighborhood })}>
+               <option value="">잘 모르겠어요</option>{district.neighborhoods.map(value => <option key={value}>{value}</option>)}
+             </SelectField>
+             <TextField label="등록할 지번 (선택)" value={draft.lot} required={false} maxLength={35} onChange={lot => setDraft({ ...draft, lot })} />
+           </div>
+           <div className="modal-footer"><button className="button primary" type="submit" disabled={!draft.name.trim() || draft.area === null}>관심 아파트 저장</button></div>
+         </form>
+       </Modal>}
         {selected && <PropertyDetails selected={selected} tenure={view.tenure} observations={observeApartment(districtPages, referenceFor(selected))} months={monthKeys}
           saved={isFavorite(selected)} onToggle={onToggleFavorite ? () => toggle(selected) : undefined} onOwn={onOwn ? () => {
          const location = { region: view.region, neighborhood: selected.neighborhood, lot: selected.lot, name: selected.name }

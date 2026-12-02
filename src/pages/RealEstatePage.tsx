@@ -11,8 +11,11 @@ import { annuityPayment, calculateLoanSchedule } from '../engines/loan'
 import { currentOverrides, runProjection } from '../engines/projection'
 import { monthIndex, salaryBasis, shiftMonth } from '../engines/salary'
 import { money } from '../lib/format'
-import { cacheFavoriteTrades } from '../lib/propertyApi'
-import { favoriteReference, favoriteSalePrice } from '../lib/propertyFavorites'
+import { cacheFavoriteTrades, readPropertyCache } from '../lib/propertyApi'
+import { favoriteReference } from '../lib/propertyFavorites'
+import { planningPrices } from '../lib/planningPrices'
+import { priceLabels } from '../domain/propertyPrice'
+import { districts } from '../domain/propertyRegions'
 import { AdvancedSettings, SettingsEditor } from '../components/SettingsEditor'
 import { DecimalField, MoneyField, newId, PrivacyCover, SelectField, TextField } from '../components/FinanceFields'
 import HomePlanPanel from './HomePlanPanel'
@@ -40,6 +43,7 @@ export default function RealEstatePage({ user, mode, hidden, onChange, onOwn, ma
     return upgrade && owned.length === 1 ? owned[0].id : ''
   })
   const [error, setError] = useState('')
+  const [priceCache, setPriceCache] = useState(readPropertyCache)
   const apartment = housing.apartments.find(a => a.id === selected) ?? housing.apartments.find(a => a.id === settings.targetApartmentId) ?? housing.apartments[0]
   const alternate = housing.apartments.find(a => a.id === comparisonId && a.id !== apartment?.id)
   const scenarios = [
@@ -50,9 +54,11 @@ export default function RealEstatePage({ user, mode, hidden, onChange, onOwn, ma
     { id: 'custom', label: '직접 설정', rate: customGrowth },
   ]
   const activeScenario = scenarios.find(item => item.id === budgetScenario)!
-  const quote = useMemo(() => mode === 'housing' && apartment ? favoriteSalePrice(apartment) : null, [mode, apartment])
-  const alternateQuote = useMemo(() => mode === 'housing' && alternate ? favoriteSalePrice(alternate) : null, [mode, alternate])
-  const pricedApartment = apartment && quote ? { ...apartment, prices: [quote] } : null
+  const prices = useMemo(() => mode === 'housing' && apartment ? planningPrices(apartment, user.wealth.accounts, priceCache) : null, [mode, apartment, user.wealth.accounts, priceCache])
+  const quote = prices?.selected ?? null
+  const alternateQuote = useMemo(() => mode === 'housing' && alternate ? planningPrices(alternate, user.wealth.accounts, priceCache).selected : null, [mode, alternate, user.wealth.accounts, priceCache])
+  const quotePoint = quote && { ...quote, id: 'selected-price', date: quote.date ?? `${user.wealth.projection.startMonth}-01`, cancelled: false }
+  const pricedApartment = apartment && quotePoint ? { ...apartment, prices: [quotePoint] } : null
   const annualSalary = salaryBasis(user.finance.salary, user.profile).annual
   const registeredService = useMemo(() => {
     if (mode !== 'housing' || !usesRegisteredLoans(user.wealth) && user.profile.debt !== 0) return null
@@ -127,19 +133,46 @@ export default function RealEstatePage({ user, mode, hidden, onChange, onOwn, ma
     }
     return ok ? 'saved' : null
   }
+  function registerApartment(reference: ApartmentReference, pages: PropertyPage[]) {
+    const { region, neighborhood, lot, name, area } = reference
+    const district = districts.find(item => item.code === region)
+    if (!district) return false
+    setError('')
+    const market = neighborhood && lot ? { region, neighborhood, lot, name } : undefined
+    const address = [district.name, neighborhood, lot].filter(Boolean).join(' ')
+    const found = housing.apartments.find(item => {
+      const existing = favoriteReference(item)
+      if (existing && market) return apartmentKey(existing) === apartmentKey(reference)
+      return (existing?.region ?? item.region) === region && item.area === area && normalizedName(item.name) === normalizedName(name)
+        && (!existing || item.address === address)
+    })
+    const entry: Apartment = {
+      id: found?.id ?? newId(), name, address, region, area, prices: [], dataKind: 'user',
+      updatedAt: new Date().toISOString(), lowGrowth: null, baseGrowth: null, highGrowth: null,
+      ...found, ...(market ? { market, address } : {}),
+    }
+    if (!setHousing({ apartments: found ? housing.apartments.map(item => item.id === entry.id ? entry : item) : [...housing.apartments, entry],
+      settings: { ...settings, targetApartmentId: entry.id } })) return false
+    if (market) cacheFavoriteTrades([reference], pages)
+    return true
+  }
   if (hidden) return <PrivacyCover />
   if (mode === 'market') return <>
     {marketSearch && <p className="notice subtle">이전 기록을 연결하려면 같은 단지와 전용면적을 찾은 뒤 하트를 누르세요.</p>}
     {error && <p className="notice" role="alert">{error}</p>}
-    <Suspense fallback={<p>부동산 시장을 불러오는 중…</p>}><OfficialPropertyPanel key={user.profile.personal?.markets.join(',') ?? ''} preferredRegions={user.profile.personal?.markets} onToggleFavorite={toggleFavorite} favoriteKeys={favoriteKeys} onOwn={onOwn}
+    <Suspense fallback={<p>부동산 시장을 불러오는 중…</p>}><OfficialPropertyPanel key={user.profile.personal?.markets.join(',') ?? ''} preferredRegions={user.profile.personal?.markets} onToggleFavorite={toggleFavorite}
+      onRegister={registerApartment} onPlan={() => onHousing(false)} favoriteKeys={favoriteKeys} onOwn={onOwn}
       initialSearch={marketSearch ? { ...marketSearch, reference: favoriteReference(marketSearch) } : undefined} /></Suspense>
   </>
   if (mode === 'apartments') return <Suspense fallback={<p>관심 아파트를 불러오는 중…</p>}>
-    <WatchlistPage apartments={housing.apartments} onChange={apartments => setHousing({ apartments })} onOwn={onOwn} onMarket={onMarket}
+    <WatchlistPage apartments={housing.apartments} accounts={user.wealth.accounts} onChange={apartments => setHousing({ apartments })} onOwn={onOwn} onMarket={onMarket}
       onHousing={(target, upgrade) => { if (setSetting({ targetApartmentId: target.id })) onHousing(upgrade) }} />
   </Suspense>
   return <div className="finance-workspace">
-    <HomePlanPanel key={user.profile.personal ? JSON.stringify(user.profile.personal) : ''} user={user} apartment={apartment} quote={quote} sellingId={sellingId}
+    <HomePlanPanel key={user.profile.personal ? JSON.stringify(user.profile.personal) : ''} user={user} apartment={apartment} prices={prices}
+      priceCache={priceCache} onPriceCache={setPriceCache} onPrice={planningPrice => !!apartment && setHousing({
+        apartments: housing.apartments.map(item => item.id === apartment.id ? { ...item, planningPrice } : item),
+      })} sellingId={sellingId}
       onSelect={id => { if (setSetting({ targetApartmentId: id })) setSelected(id) }} onSell={setSellingId} onMarket={() => onMarket()}
       onProfile={onProfile} onFinance={onFinance} onApply={onApplyPlan} onOffers={loanOffers => setHousing({ loanOffers })} />
     <AdvancedSettings label="기존 세금 산식으로 직접 계산">
@@ -149,7 +182,7 @@ export default function RealEstatePage({ user, mode, hidden, onChange, onOwn, ma
     {apartment && <section className="panel editor-panel">
       <h2>관심 아파트 · 가격 시나리오</h2>
       <SelectField label="분석할 단지 및 전용면적" value={apartment.id} onChange={setSelected}>{housing.apartments.map(a => <option value={a.id} key={a.id}>{a.name} · {a.area}㎡</option>)}</SelectField>
-      <p className="small-note">기준 기록: {quote?.date ?? '미입력'} · {fmt(quote?.price ?? null)} · {quote?.source ?? '출처 미입력'}</p>
+       <p className="small-note">기준 기록: {quote?.date ?? '미입력'} · {fmt(quote?.price ?? null)} · {quote ? priceLabels[quote.kind] : '출처 미입력'}</p>
       {housing.apartments.length > 1 && <SelectField label="비교할 관심 아파트" value={alternate?.id ?? ''} onChange={setComparisonId}><option value="">선택 안 함</option>
         {housing.apartments.filter(a => a.id !== apartment.id).map(a => <option key={a.id} value={a.id}>{a.name} · {a.area}㎡</option>)}
       </SelectField>}

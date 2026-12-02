@@ -41,10 +41,17 @@ export function calculateCashFlow(finance: FinanceData, profile: Profile, month:
   const income = salary.net === null ? null : salary.net + extraIncome
   const surplus = income === null || expenses === null ? null : income - expenses
   const actual = finance.cashRecords.filter(record => record.date.slice(0, 7) === month)
-  const actualIncome = actual.filter(r => r.kind === 'income' && !r.transfer).reduce((sum, r) => sum + r.amount, 0)
+  const manualIncome = actual.filter(r => r.kind === 'income' && !r.transfer)
+  const payslip = finance.payroll?.find(record => record.period === month && record.kind === 'payslip')
+  const bonus = finance.payroll?.find(record => record.period === month && record.kind === 'bonus')
+  const payrollTotal = payslip ? payslip.values.net ?? null : bonus?.values.net ?? null
+  const payrollOverlaps = payrollTotal !== null && manualIncome.some(item => ['급여', '성과급', '상여금', '월급'].includes(item.category))
+  const actualPayroll = payrollOverlaps ? null : payrollTotal
+  const actualIncome = manualIncome.reduce((sum, r) => sum + r.amount, actualPayroll ?? 0)
   const actualExpenses = actual.filter(r => r.kind === 'expense' && !r.transfer).reduce((sum, r) => sum + r.amount, 0)
   const actualTransfers = actual.filter(r => r.transfer).reduce((sum, r) => sum + (r.kind === 'expense' ? r.amount : -r.amount), 0)
-  return { salary, extraIncome, expenses, income, surplus, replacement, actualIncome, actualExpenses, actualTransfers, actualCount: actual.length }
+  return { salary, extraIncome, expenses, income, surplus, replacement, actualIncome, actualExpenses, actualTransfers,
+    actualPayroll, payrollOverlaps, actualCount: actual.length + Number(actualPayroll !== null) }
 }
 
 export function calculateYear(finance: FinanceData, profile: Profile, year: number, economy?: ProjectionSettings, loanIds?: ReadonlySet<string>, propertyIds?: ReadonlySet<string>) {

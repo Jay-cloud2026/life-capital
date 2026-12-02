@@ -1,5 +1,6 @@
 import type { HousingStrategy } from './transactions'
 import type { ApartmentReference } from './propertyMarket'
+import type { PropertyPrice } from './propertyPrice'
 export interface PricePoint { id: string; date: string; price: number; source: string; cancelled: boolean }
 export interface Apartment {
   id: string
@@ -13,6 +14,8 @@ export interface Apartment {
   baseGrowth: number | null
   highGrowth: number | null
   market?: Pick<ApartmentReference, 'region' | 'neighborhood' | 'lot' | 'name'>
+  region?: string
+  planningPrice?: PropertyPrice
 }
 export interface HousingSettings {
   annualIncome: number | null

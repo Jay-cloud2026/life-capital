@@ -1,4 +1,5 @@
 import type { FinanceData } from '../domain/finance'
+import { annualPayroll, payrollFields, payrollKey, payrollKinds, type PayrollField, type PayrollRecord, type PayrollValues } from '../domain/payroll'
 
 function obj(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('금융 설정 구조가 올바르지 않습니다.')
@@ -123,6 +124,31 @@ export function parseFinance(value: unknown): FinanceData {
     })),
   }
   const types = new Set(result.salary.workTypes.map(t => t.id))
+  if (f.payroll !== undefined) {
+    if (!Array.isArray(f.payroll) || f.payroll.length > 1200) throw new Error('급여 서류 기록 개수를 확인하세요.')
+    const seen = new Set<string>(), hashes = new Set<string>()
+    result.payroll = f.payroll.map(item => {
+      const raw = obj(item)
+      const kind = option(raw.kind, Object.keys(payrollKinds) as PayrollRecord['kind'][])
+      const period = text(raw.period, 7)
+      const fingerprint = text(raw.fingerprint, 64)
+      const key = payrollKey({ kind, period })
+      if (!(annualPayroll(kind) ? /^(19|20)\d{2}$/.test(period) : validMonth(period)) || !/^[0-9a-f]{64}$/.test(fingerprint) || seen.has(key) || hashes.has(fingerprint)) {
+        throw new Error('급여 서류의 기간 또는 중복 기록을 확인하세요.')
+      }
+      seen.add(key); hashes.add(fingerprint)
+      const values: PayrollValues = {}
+      const input = obj(raw.values)
+      for (const field of Object.keys(payrollFields) as PayrollField[]) {
+        if (!Object.hasOwn(input, field)) continue
+        const signed = ['deductions', 'incomeTax', 'localTax', 'pension', 'health', 'care', 'employment', 'industrial'].includes(field)
+        if (field === 'contractAnnual' && kind !== 'contract' || field === 'annualGross' && kind !== 'withholding') throw new Error('계약 연봉과 연간 총급여는 서류 종류를 구분해 등록하세요.')
+        values[field] = num(input[field], 1e14, signed ? -1e14 : 0)
+      }
+      if (!Object.keys(values).length) throw new Error('저장할 급여 항목을 하나 이상 확인하세요.')
+      return { kind, period, fingerprint, values }
+    })
+  }
   if (s.monthlyWork !== undefined) {
     if (!Array.isArray(s.monthlyWork) || s.monthlyWork.length > 1200) throw new Error('월별 근무 기록 개수 제한을 초과했습니다.')
     const months = new Set<string>()

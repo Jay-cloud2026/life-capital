@@ -1,3 +1,5 @@
+import type { PayrollRecord } from './payroll'
+
 export type SalaryMode = 'direct' | 'gross' | 'detailed' | 'annual' | 'monthly' | 'hourly'
 export type RuleBasis = 'fixed' | 'hourly' | 'basePercent' | 'annualPercent'
 export type BonusScenario = 'conservative' | 'neutral' | 'optimistic'
@@ -118,6 +120,7 @@ export interface FinanceData {
   salary: SalarySettings
   flows: FlowItem[]
   cashRecords: CashRecord[]
+  payroll?: PayrollRecord[]
 }
 
 export function createFinance(): FinanceData {

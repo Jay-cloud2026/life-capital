@@ -24,6 +24,7 @@ function newDraft(seed?: OwnedPropertySeed | null): Draft {
     property: {
       address: seed?.address ?? '', unitLabel: '', market: seed?.location ?? null,
       area: seed?.area ?? null, sharePercent: 100, purchasePrice: null, acquiredOn: '',
+      presalePrice: seed?.presalePrice,
       currentPrice: seed?.estimate?.price ?? null, priceUpdatedAt: seed?.estimate?.updatedAt ?? new Date().toISOString(), estimate: seed?.estimate ?? null,
       acquisitionTax: 0, acquisitionBrokerage: 0, annualHoldingTax: 0, monthlyMaintenance: 0, saleTax: 0, saleCosts: 0,
       occupancy: 'owner', tenantDeposit: 0, monthlyRent: 0, leaseEndMonth: null, loanIds: [],
@@ -105,7 +106,7 @@ export default function OwnedPropertiesPage({ wealth, hidden, initialSeed, onCha
         <p className="small-note">{property.estimate ? `국토부 실거래 · ${property.estimate.method === 'exact' ? '동일 면적 거래 중앙값' : '유사 면적(±5%)의 ㎡당 중앙값 환산'} · ${property.estimate.samples}건${property.estimate.partial ? ' · 일부 자료' : ''} · 최근 계약 ${property.estimate.latestTrade}` : '사용자 직접 입력 시세'} · 갱신 {new Date(property.priceUpdatedAt).toLocaleDateString('ko-KR')}</p>
         <details><summary className="annual-summary">수익률·대출·매도 예상 자금</summary>
           <dl className="owned-breakdown">
-            <div><dt>취득일 · 내 지분 매입가</dt><dd>{property.acquiredOn} · {money(shareOf(property.purchasePrice, property.sharePercent))}</dd></div>
+            <div><dt>취득일 · 내 지분 매입가</dt><dd>{property.acquiredOn} · {money(shareOf(property.purchasePrice, property.sharePercent))}{property.presalePrice && <small>전체 분양가 {money(property.presalePrice)}</small>}</dd></div>
             <div><dt>취득 비용 차감 후 평가차익</dt><dd>{money(metrics.netGain)}</dd></div>
             <div><dt>잔여 원금 / 임차 보증금</dt><dd>{money(metrics.balance)} / {money(property.tenantDeposit)}</dd></div>
             <div><dt>월 현금흐름 · 임대료−보유비−원리금</dt><dd>{money(metrics.cashFlow)}</dd></div>
@@ -159,7 +160,8 @@ export default function OwnedPropertiesPage({ wealth, hidden, initialSeed, onCha
           })} />
           <DecimalField label="소유 지분" min={0.0001} value={draft.property.sharePercent} onChange={sharePercent => { if (sharePercent !== null) changeProperty({ sharePercent }) }} hint="공동 명의라면 본인 지분을 입력하세요." />
           <TextField label="취득일" type="date" value={draft.property.acquiredOn} onChange={acquiredOn => changeProperty({ acquiredOn })} />
-          <MoneyField label="전체 매입가" value={draft.property.purchasePrice} onChange={purchasePrice => changeProperty({ purchasePrice })} />
+           <MoneyField label="전체 매입가" value={draft.property.purchasePrice} onChange={purchasePrice => changeProperty({ purchasePrice })} />
+           <MoneyField label="전체 분양가 (선택)" value={draft.property.presalePrice ?? null} onChange={presalePrice => changeProperty({ presalePrice: presalePrice || undefined })} />
           <MoneyField label="현재 전체 시세" value={draft.property.currentPrice} onChange={currentPrice => changeProperty({ currentPrice, estimate: null, priceUpdatedAt: new Date().toISOString() })} hint="지분을 곱하기 전 한 채 전체 가격입니다." />
         </div>
         {availableMarket && <button type="button" className="button secondary" disabled={draft.property.area === null} onClick={() => setValuating(true)}>같은 단지 실거래로 시세 찾기</button>}

@@ -65,6 +65,7 @@ function parseOwnedProperty(raw: unknown): OwnedProperty {
     market: market && { region: text(market.region, 5), neighborhood: text(market.neighborhood), lot: text(market.lot), name: text(market.name) },
     area: number(p.area, 0.01, 500), sharePercent: number(p.sharePercent, 0.0001, 100),
     purchasePrice: number(p.purchasePrice, 0, 1e14, true), acquiredOn: date(p.acquiredOn),
+    ...(p.presalePrice === undefined ? {} : { presalePrice: number(p.presalePrice, 1, 1e14, true) }),
     currentPrice: number(p.currentPrice, 0, 1e14, true), priceUpdatedAt: timestamp(p.priceUpdatedAt),
     estimate: estimate && {
       price: number(estimate.price, 1, 1e14, true), latestTrade: date(estimate.latestTrade), updatedAt: timestamp(estimate.updatedAt),

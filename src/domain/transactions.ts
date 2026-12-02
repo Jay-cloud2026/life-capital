@@ -1,5 +1,6 @@
 import type { Loan } from './wealth'
 import type { PropertyUse } from './ownedProperty'
+import type { PropertyPrice } from './propertyPrice'
 
 /** Ordered within a month. These are virtual transactions, never actual account edits. */
 export interface HousingTransaction {
@@ -9,6 +10,8 @@ export interface HousingTransaction {
   accountId: string
   name: string
   price: number | null
+  priceBasis?: PropertyPrice
+  collateral?: { price: number; assumed: boolean }
   costs: number
   saleTax: number
   annualGrowthPercent: number

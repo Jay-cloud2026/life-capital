@@ -118,7 +118,11 @@ export function mergeObservations(previous: ApartmentObservation[], incoming: Ap
     const key = `${item.kind}:${item.month}`
     const old = observations.get(key)
     if (!old || item.fetchedAt > old.fetchedAt || (item.fetchedAt === old.fetchedAt && (item.complete || !old.complete))) {
-      observations.set(key, item)
+      const identity = (row: OfficialTrade) => JSON.stringify([row.date, row.price, row.floor, row.monthlyRent])
+      // A partial refresh is not evidence that an earlier reported contract disappeared.
+      const reported = new Set(item.rows.map(identity))
+      observations.set(key, old && !item.complete
+        ? { ...item, rows: [...item.rows, ...old.rows.filter(row => !reported.has(identity(row)))] } : item)
     }
   }
   return [...observations.values()]

@@ -4,6 +4,9 @@ import type { Apartment } from '../domain/housing'
 import { contractMonths, normalizedName, observedTrades, priceChanges, summarizePrices } from '../domain/propertyMarket'
 import type { ApartmentObservation, ApartmentReference, PropertyTenure } from '../domain/propertyMarket'
 import type { OwnedPropertySeed } from '../domain/ownedProperty'
+import type { AssetAccount } from '../domain/wealth'
+import { priceLabels } from '../domain/propertyPrice'
+import { planningPrices } from '../lib/planningPrices'
 import { cacheFavoriteTrades, configuredPropertyEndpoint, loadPropertyBatch, propertyLoadError, readPropertyCache } from '../lib/propertyApi'
 import { favoriteBatchNext, favoriteObservations, favoriteReference, favoriteSalePrice } from '../lib/propertyFavorites'
 import { money } from '../lib/format'
@@ -12,6 +15,7 @@ import { Modal } from '../components/Modal'
 import { DecimalField, MoneyField, TextField, newId, thisMonth } from '../components/FinanceFields'
 import { AdvancedSettings } from '../components/SettingsEditor'
 import PropertyDetails from './PropertyDetails'
+import { PriceDetails } from './PropertyPricePanel'
 import './property-market.css'
 
 const tenures = [['trade', '매매'], ['jeonse', '전세'], ['monthly', '월세']] as const
@@ -31,8 +35,9 @@ function observationState(observations: ApartmentObservation[], months: string[]
   return observations.length ? '최근 기간 미조회 · 이전 자료 표시' : '아직 확인한 실거래 없음'
 }
 
-export default function WatchlistPage({ apartments, onChange, onMarket, onOwn, onHousing }: {
+export default function WatchlistPage({ apartments, accounts, onChange, onMarket, onOwn, onHousing }: {
   apartments: Apartment[]
+  accounts: AssetAccount[]
   onChange: (value: Apartment[]) => boolean
   onMarket: (apartment?: Apartment) => void
   onOwn: (seed: OwnedPropertySeed) => void
@@ -54,7 +59,7 @@ export default function WatchlistPage({ apartments, onChange, onMarket, onOwn, o
   const entries = apartments.map(apartment => {
     const reference = favoriteReference(apartment)
     const observations = favoriteObservations(reference, cache)
-    return { apartment, reference, observations, sale: favoriteSalePrice(apartment, observations) }
+    return { apartment, reference, observations, sale: favoriteSalePrice(apartment, observations, true), prices: planningPrices(apartment, accounts, cache) }
   })
   const references = entries.flatMap(entry => entry.reference ?? [])
   const current = entries.find(entry => entry.apartment.id === selected)
@@ -123,14 +128,14 @@ export default function WatchlistPage({ apartments, onChange, onMarket, onOwn, o
   }
 
   function saveManual() {
-    if (!manual || manual.area === null || manual.price === null) return
+    if (!manual || manual.area === null || manual.price === 0) return
     const existing = apartments.find(item => item.name === manual.name && item.address === manual.address && item.area === manual.area)
-    const point = { id: newId(), date: manual.date, price: manual.price, source: manual.source, cancelled: false }
+    const points = manual.price === null ? [] : [{ id: newId(), date: manual.date, price: manual.price, source: manual.source, cancelled: false }]
     const entry: Apartment = existing ? {
-      ...existing, prices: [...existing.prices, point], updatedAt: new Date().toISOString(),
+      ...existing, prices: [...existing.prices, ...points], updatedAt: new Date().toISOString(),
     } : {
       id: newId(), name: manual.name, address: manual.address, area: manual.area,
-      prices: [point], updatedAt: new Date().toISOString(), dataKind: 'user',
+      prices: points, updatedAt: new Date().toISOString(), dataKind: 'user',
       lowGrowth: null, baseGrowth: null, highGrowth: null,
     }
     if (!onChange(existing ? apartments.map(item => item.id === entry.id ? entry : item) : [...apartments, entry])) return
@@ -156,7 +161,7 @@ export default function WatchlistPage({ apartments, onChange, onMarket, onOwn, o
       {!endpoint && <p className="notice">현재 실거래 서버를 이용할 수 없습니다. 저장해 둔 거래는 계속 볼 수 있습니다.</p>}
       {error && <p className="notice" role="alert">{error}</p>}
       {!found.length && <p className="empty-copy">{apartments.length ? '검색과 일치하는 저장 단지가 없습니다.' : '아직 관심 아파트가 없습니다. 부동산 시장에서 단지를 찾고 하트를 눌러보세요.'}</p>}
-      {found.map(({ apartment, reference, observations, sale }) => {
+      {found.map(({ apartment, reference, observations, sale, prices }) => {
         const jeonse = observedTrades(observations, 'jeonse')[0]
         const monthly = observedTrades(observations, 'monthly')[0]
         const change = priceChanges(observedTrades(observations, 'trade')).change
@@ -177,7 +182,7 @@ export default function WatchlistPage({ apartments, onChange, onMarket, onOwn, o
             </div>
           </div>
           <dl className="market-stats">
-            <div><dt>최근 매매가</dt><dd>{sale ? money(sale.price) : '거래 미확인'}</dd>{sale && <small>{sale.date}</small>}</div>
+            <div><dt>마지막 확인 매매가</dt><dd>{sale ? money(sale.price) : '거래 미확인'}</dd>{sale && <small>{sale.date}</small>}</div>
             <div><dt>최근 전세가</dt><dd>{jeonse ? money(jeonse.price) : '거래 미확인'}</dd>{jeonse && <small>{jeonse.date}</small>}</div>
             <div><dt>최근 월세</dt><dd>{monthly ? `${money(monthly.monthlyRent)}/월` : '거래 미확인'}</dd>{monthly && <small>보증금 {money(monthly.price)} · {monthly.date}</small>}</div>
             <div><dt>최근 3개월 확인 건수</dt><dd>{observations.some(item => months.includes(item.month)) ? `${count}건` : '미조회'}</dd>
@@ -185,7 +190,10 @@ export default function WatchlistPage({ apartments, onChange, onMarket, onOwn, o
           </dl>
           <p className="small-note">{fetchedAt ? `공개 자료 갱신 ${new Date(fetchedAt).toLocaleString('ko-KR')}`
             : `기록 갱신 ${new Date(apartment.updatedAt).toLocaleDateString('ko-KR')}`}
-            {sale && ` · 매매 출처: ${sale.source}`}</p>
+             {sale && ` · 매매 출처: ${sale.source}`}</p>
+           {prices.selected ? <><p>계획 가격 <strong>{money(prices.selected.price)}</strong> · {priceLabels[prices.selected.kind]}</p><PriceDetails value={prices.selected} /></>
+             : <p className="small-note">매수 계획에서 다른 가격을 선택하거나 직접 입력할 수 있어요.</p>}
+           {apartment.planningPrice && prices.newerTrade && <p className="notice subtle">새로 확인한 매매가 있어요. 매수 계획에서 적용할 가격을 선택하세요.</p>}
           <div className="button-row">
             <button className="text-button" onClick={() => onHousing(apartment, false)}>이 아파트 매수 계획</button>
             <button className="text-button" onClick={() => onHousing(apartment, true)}>이 아파트로 갈아타기</button>
@@ -196,7 +204,7 @@ export default function WatchlistPage({ apartments, onChange, onMarket, onOwn, o
               onOwn({ location: reference, address: apartment.address, area: apartment.area, estimate: summary ? {
                 price: Math.round(summary.median), latestTrade: rows[0].date, updatedAt: sales.map(item => item.fetchedAt).sort().at(-1)!,
                 samples: rows.length, method: 'exact', partial: sales.filter(item => item.complete).length < months.length,
-              } : null })
+               } : null, ...(prices.selected?.kind === 'presale' ? { presalePrice: prices.selected.price } : {}) })
             }}>보유 부동산으로 등록</button>}
           </div>
         </article>
@@ -232,12 +240,12 @@ export default function WatchlistPage({ apartments, onChange, onMarket, onOwn, o
           <TextField label="아파트 이름" value={manual.name} onChange={name => setManual({ ...manual, name })} />
           <TextField label="아파트 주소" value={manual.address} required={false} maxLength={200} onChange={address => setManual({ ...manual, address })} />
           <DecimalField label="전용면적" unit="㎡" min={0.01} max={500} value={manual.area} onChange={area => setManual({ ...manual, area })} />
-          <MoneyField label="직접 확인한 가격" value={manual.price} onChange={price => setManual({ ...manual, price })} />
-          <TextField label="가격 기준일" type="date" value={manual.date} onChange={date => setManual({ ...manual, date })} />
-          <TextField label="가격 자료 출처" value={manual.source} onChange={source => setManual({ ...manual, source })} />
+          <MoneyField label="직접 확인한 가격 (선택)" value={manual.price} onChange={price => setManual({ ...manual, price })} />
+          {manual.price !== null && <><TextField label="가격 기준일" type="date" value={manual.date} onChange={date => setManual({ ...manual, date })} />
+          <TextField label="가격 자료 출처" value={manual.source} onChange={source => setManual({ ...manual, source })} /></>}
         </div>
         <div className="modal-footer"><button type="button" className="button secondary" onClick={() => setManual(null)}>취소</button>
-          <button type="submit" className="button primary" disabled={manual.area === null || manual.price === null}>단지·가격 저장</button></div>
+          <button type="submit" className="button primary" disabled={manual.area === null || manual.price === 0}>단지·가격 저장</button></div>
       </form>
     </Modal>}
     {removing && <Modal title="이 단지를 관심 목록에서 뺄까요?" onClose={() => setRemoving(null)}>

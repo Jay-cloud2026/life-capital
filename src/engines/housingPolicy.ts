@@ -5,6 +5,7 @@ import { loanCapital } from './housing'
 import { salaryBasis, shiftMonth } from './salary'
 import { resolveBalances, usesRegisteredLoans } from './financialLedger'
 import { validDate } from '../storage/financeValidation'
+import { recordedAnnualIncome } from './payrollImport'
 
 export const policyCheckedOn = '2026-12-02'
 export const policySources = {
@@ -14,6 +15,8 @@ export const policySources = {
   stress: 'https://better.fsc.go.kr/fsc_new/status/adminMap/OpertnDetail.do?muNo=145&postNo=4215&stNo=11',
   hf: 'https://www.hf.go.kr/ko/sub01/sub01_01_01.do',
   hfRates: 'https://www.hf.go.kr/ko/sub01/sub01_01_04.do',
+  hfAppraisal: 'https://www.hf.go.kr/cms/etcResourceDown.do?site=%24cms%24NYeyA&key=%24cms%24pm9hDxjMB0AEgvTYLz2BuhwNQMQA4BMBmQ',
+  didimdolAppraisal: 'https://www.hf.go.kr/cms/etcResourceDown.do?site=$cms$NYeyA&key=$cms$M4VwRgDAjA+qmwgJhtGSAsEBsUCcAdAA4AmAZkA',
   didimdol: 'https://nhuf.molit.go.kr/FP/FP05/FP0503/FP05030101.jsp',
   newlywed: 'https://nhuf.molit.go.kr/FP/FP05/FP0503/FP05030601.jsp',
   baby: 'https://nhuf.molit.go.kr/FP/FP05/FP0503/FP05030801.jsp',
@@ -68,17 +71,24 @@ export type PolicyLoan = {
   requiresTerms?: boolean
 }
 
-export function assessHousingLoans(user: UserData, home: { region?: string; price: number; area: number }, date: string, years: RepaymentYears, bankRate: number, sellingFirst: boolean) {
+export type CollateralProduct = 'bank' | 'hf' | 'didimdol' | 'newlywed' | 'baby' | 'balance'
+export const collateralProducts = ['bank', 'hf', 'didimdol', 'newlywed', 'baby', 'balance'] as const
+
+export function assessHousingLoans(user: UserData, home: { region?: string; price: number | null; area: number; collateral?: Partial<Record<CollateralProduct, number>> }, date: string, years: RepaymentYears, bankRate: number, sellingFirst: boolean) {
   const place = housingRegion(home.region)
   const personal = user.profile.personal
   const homes = houseCount(user)
   const noHome = homes === '0' || homes === '1' && sellingFirst
   const first = homes === '0' && personal?.firstHome === 'yes'
   const adult = user.profile.age === null ? undefined : user.profile.age >= 19
-  const personalIncome = salaryBasis(user.finance.salary, user.profile).annual
+  const contractIncome = salaryBasis(user.finance.salary, user.profile).annual
+  const reportedIncome = contractIncome === null ? recordedAnnualIncome(user.finance.payroll, date) : undefined
+  const personalIncome = contractIncome ?? reportedIncome?.values.annualGross ?? null
   const familyIncome = personalIncome === null ? null : personal?.marital === 'single' && personal.children === '0'
     ? personalIncome : personal?.coIncome == null ? null : personalIncome + personal.coIncome
   const price = home.price
+  const bankValue = home.collateral?.bank ?? price
+  const exceeds = (id: CollateralProduct, limit: number) => (price !== null && price > limit) || (home.collateral?.[id] ?? 0) > limit
   const inPeriod = date >= '2026-12-01' && date <= '2026-12-31'
   const metro = !!place && (place.capital || place.regulated)
   const bank: PolicyLoan = {
@@ -102,7 +112,7 @@ export function assessHousingLoans(user: UserData, home: { region?: string; pric
     bank.ratio = 40; bank.ratioType = 'dsr'
     bank.secondaryDti = place.regulated ? first ? 60 : 40 : place.capital ? 60 : undefined
     bank.stress = metro ? 3 : 0.75
-    bank.cap = metro ? price <= 1_500_000_000 ? 600_000_000 : price <= 2_500_000_000 ? 400_000_000 : 200_000_000 : undefined
+    bank.cap = metro && bankValue !== null ? bankValue <= 1_500_000_000 ? 600_000_000 : bankValue <= 2_500_000_000 ? 400_000_000 : 200_000_000 : undefined
     bank.reasons.push(`${place.district.name} · ${place.regulated ? '규제지역' : '일반 지역'}${first ? ' · 첫 주택 구입 조건' : ''}`, '실제 담보 평가·소득 인정·전입 요건과 예외는 심사에서 확인합니다.')
     if (metro && years > 30) {
       bank.status = '일반 조건 벗어남'
@@ -116,13 +126,14 @@ export function assessHousingLoans(user: UserData, home: { region?: string; pric
     if (adult === undefined) pending.push('만 나이 확인')
     if (!homes) pending.push('가족이 가진 집 수 확인')
     if (!inPeriod) pending.push('이 날짜에 적용될 공식 기준 확인')
+    if (price === null) pending.push('예상 매매가격 입력')
     return { id, name, source, status: excluded.length ? '일반 조건 벗어남' : pending.length ? '추가 확인' : '후보 · 심사 필요',
       reasons: excluded.length ? excluded : [...pending, '신용·담보 평가와 필요한 서류는 실제 심사에서 확인합니다.'], ...terms }
   }
   const hfLimit = personal?.marital === 'single' && personal.children === '0' ? 70_000_000 : null
   const hfException = noHome && familyIncome !== null && familyIncome <= 70_000_000
   const hf = program('hf', first ? '생애 첫 집 보금자리론' : '보금자리론', policySources.hf,
-    [...(price > 600_000_000 ? ['일반 상품 대상 가격은 6억 원 이하예요.'] : []),
+    [...(exceeds('hf', 600_000_000) ? ['일반 구입용 보금자리론은 매매가액과 심사 시세·감정가가 6억 원 이하여야 해요.'] : []),
       ...(homes === '2+' ? ['보유한 집이 두 채 이상이에요.'] : []),
       ...(hfLimit !== null && personal?.marital === 'single' && familyIncome !== null && familyIncome > hfLimit ? ['일반 연 소득 기준 7,000만 원을 넘어요.'] : [])],
     [...(familyIncome === null || hfLimit === null && familyIncome > 70_000_000 ? ['가족별 소득 기준 확인'] : []),
@@ -140,18 +151,18 @@ export function assessHousingLoans(user: UserData, home: { region?: string; pric
   const didimdolCap = additionalFamily ? 320_000_000 : first ? 240_000_000 : 200_000_000
   const specialLtv = first && place && !metro ? 80 : 70
   const didimdol = program('didimdol', first ? '생애 첫 집 디딤돌대출' : '내집마련 디딤돌대출', policySources.didimdol,
-    [...common, ...(price > (additionalFamily || !personal?.marital ? 600_000_000 : 500_000_000) ? ['일반 대상 주택가격 범위를 넘어가요.'] : []),
+    [...common, ...((home.collateral?.didimdol ?? price ?? 0) > (additionalFamily || !personal?.marital ? 600_000_000 : 500_000_000) ? ['일반 대상 주택가격 범위를 넘어가요.'] : []),
       ...(!recentMarriage && familyIncome !== null && familyIncome > ordinaryIncomeLimit ? ['기본 소득 기준을 넘어가요.'] : [])],
     [...householdCheck, ...singleCheck, ...(!place || familyIncome === null ? ['지역과 가구 소득 확인'] : [])],
     { ltv: specialLtv, ratio: 60, ratioType: 'dti', cap: didimdolCap, rateRange: '연 2.85~4.15%', requiresTerms: true })
   const newlywed = program('newlywed', '신혼부부전용 구입자금', policySources.newlywed,
-    [...common, ...(price > 600_000_000 ? ['일반 대상 가격은 6억 원 이하예요.'] : []),
+    [...common, ...((home.collateral?.newlywed ?? price ?? 0) > 600_000_000 ? ['일반 대상 가격은 6억 원 이하예요.'] : []),
       ...(personal?.marital && !recentMarriage ? ['결혼 7년 이내 또는 3개월 내 결혼 예정인 가구 대상이에요.'] : []),
       ...(personal?.firstHome === 'no' ? ['일반 상품은 가족의 첫 집 구입이 조건이에요.'] : [])],
     [...householdCheck, '합산 8,500만 원 이하 또는 신청인 소득 6,000만 원 이하인 해당 신혼가구 · 첫 집 구입 및 결혼 신고·예정일 확인'],
     { ltv: metro ? 70 : 80, ratio: 60, ratioType: 'dti', cap: 320_000_000, rateRange: '연 2.55~3.85%', requiresTerms: true })
   const baby = program('baby', '신생아 특례 디딤돌', policySources.baby,
-    [...common, ...(price > 900_000_000 ? ['일반 대상 가격은 9억 원 이하예요.'] : [])],
+    [...common, ...((home.collateral?.baby ?? price ?? 0) > 900_000_000 ? ['일반 대상 가격은 9억 원 이하예요.'] : [])],
     [...householdCheck, ...(birthYears === null || birthYears >= 2 ? ['최근 2년 내 출산·입양 또는 신생아 특별공급 당첨 여부 확인'] : ['등록한 자녀 생일은 최근 2년 기준에 들어요.']),
       '합산 연 1억 3,000만 원, 맞벌이 일부는 2억 원까지 · 특례 금리는 기본 5년이며 이후 달라져요.'],
     { ltv: specialLtv, ratio: 60, ratioType: 'dti', cap: 400_000_000, rateRange: '연 1.8~4.5% (초기 특례)', requiresTerms: true })
@@ -173,7 +184,7 @@ export function assessHousingLoans(user: UserData, home: { region?: string; pric
     reasons: ['회사 복지에 구입 자금 제도가 있고 본인이 대상인지 확인한 뒤 받은 조건을 넣어 주세요. 공통 금리·한도가 없어요.'] }
   const custom: PolicyLoan = { id: 'custom', name: '기타 · 내 대출 조건', source: '', status: '추가 확인', requiresTerms: true,
     reasons: ['받아 둔 제안 또는 가상의 조건을 입력해 비교합니다. 실제 승인 여부를 판단하지 않아요.'] }
-  return { place, personalIncome, familyIncome, homes, products: [bank, hf, didimdol, newlywed, baby, youth, balance, interim, group, lease, workplace, custom] }
+  return { place, personalIncome, reportedIncomeYear: reportedIncome?.period, familyIncome, homes, products: [bank, hf, didimdol, newlywed, baby, youth, balance, interim, group, lease, workplace, custom] }
 }
 
 export function mortgageDebt(user: UserData, start: string, sellingId = '') {
@@ -194,10 +205,10 @@ export function mortgageDebt(user: UserData, start: string, sellingId = '') {
   return { total, housing }
 }
 
-export function compareMortgage(product: PolicyLoan, price: number, income: number | null, existing: ReturnType<typeof mortgageDebt>, years: RepaymentYears, monthlyRoom: number | null, cash: number | null, costs: number | null) {
+export function compareMortgage(product: PolicyLoan, price: number, income: number | null, existing: ReturnType<typeof mortgageDebt>, years: RepaymentYears, monthlyRoom: number | null, cash: number | null, costs: number | null, collateral = price) {
   if (!['비교 가능', '후보 · 심사 필요'].includes(product.status) || product.ltv === undefined || product.rate === undefined || !product.ratio) return null
   const months = years * 12
-  const priceLimit = Math.floor(Math.min(price * product.ltv / 100, product.cap ?? Infinity))
+  const priceLimit = Math.floor(Math.min(collateral * product.ltv / 100, product.cap ?? Infinity, price))
   const debt = product.ratioType === 'dti' ? existing?.housing : existing?.total
   const annualDti = product.secondaryDti && income !== null && existing ? Math.max(0, income * product.secondaryDti / 100 - existing.housing) : null
   const limit = income === null || debt === undefined ? null : Math.floor(Math.min(priceLimit,
@@ -211,8 +222,8 @@ export function compareMortgage(product: PolicyLoan, price: number, income: numb
 }
 
 export function compareQuotedLoan({ cap, ratio, rate }: { cap: number | null; ratio: number | null; rate: number }, price: number,
-  years: number, monthlyRoom: number | null, cash: number | null, costs: number | null) {
-  const limit = cap === null ? null : Math.floor(Math.min(cap, ratio === null ? Infinity : price * ratio / 100))
+  years: number, monthlyRoom: number | null, cash: number | null, costs: number | null, collateral = price) {
+  const limit = cap === null ? null : Math.floor(Math.min(cap, ratio === null ? Infinity : collateral * ratio / 100, price))
   const sustainable = limit === null || monthlyRoom === null ? null : Math.floor(Math.min(limit, loanCapital(monthlyRoom, rate, years * 12)))
   const needed = cash === null || costs === null ? null : Math.max(0, Math.ceil(price + costs - cash))
   return { priceLimit: limit, limit, sustainable, needed, payment: needed === null ? null : Math.round(annuityPayment(needed, rate, years * 12)),
