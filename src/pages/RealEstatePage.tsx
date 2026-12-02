@@ -4,6 +4,7 @@ import type { OwnedPropertySeed } from '../domain/ownedProperty'
 import type { Apartment, HousingSettings } from '../domain/housing'
 import { apartmentKey, normalizedName, observeApartment, officialSaleSource, type ApartmentReference, type PropertyPage } from '../domain/propertyMarket'
 import type { SimulationData } from '../domain/simulation'
+import type { HousingStrategy } from '../domain/transactions'
 import { housingBudget, priceAt } from '../engines/housing'
 import { usesRegisteredLoans } from '../engines/financialLedger'
 import { annuityPayment, calculateLoanSchedule } from '../engines/loan'
@@ -14,16 +15,19 @@ import { cacheFavoriteTrades } from '../lib/propertyApi'
 import { favoriteReference, favoriteSalePrice } from '../lib/propertyFavorites'
 import { AdvancedSettings, SettingsEditor } from '../components/SettingsEditor'
 import { DecimalField, MoneyField, newId, PrivacyCover, SelectField, TextField } from '../components/FinanceFields'
+import HomePlanPanel from './HomePlanPanel'
 const ScenarioChart = lazy(() => import('../components/ScenarioChart'))
 const HousingStrategiesPanel = lazy(() => import('./HousingStrategiesPanel'))
 const OfficialPropertyPanel = lazy(() => import('./OfficialPropertyPanel'))
 const WatchlistPage = lazy(() => import('./WatchlistPage'))
 const PropertyTaxPanel = lazy(() => import('./PropertyTaxPanel'))
 const CapitalGainsPanel = lazy(() => import('./CapitalGainsPanel'))
-export default function RealEstatePage({ user, mode, hidden, onChange, onOwn, marketSearch, onMarket, onHousing, upgrade }: {
+export default function RealEstatePage({ user, mode, hidden, onChange, onOwn, marketSearch, onMarket, onHousing, upgrade, onProfile, onFinance, onApplyPlan }: {
   user: UserData; mode: 'market' | 'apartments' | 'housing'; hidden: boolean
   onChange: (value: SimulationData) => boolean; onOwn: (seed: OwnedPropertySeed) => void
   marketSearch?: Apartment; onMarket: (apartment?: Apartment) => void; onHousing: (upgrade: boolean) => void; upgrade: boolean
+  onProfile: () => void; onFinance: (page: 'assets' | 'cashflow' | 'loans' | 'projection') => void
+  onApplyPlan: (plan: HousingStrategy) => boolean
 }) {
   const sim = user.simulation; const housing = sim.housing; const settings = housing.settings
   const [selected, setSelected] = useState('')
@@ -126,7 +130,7 @@ export default function RealEstatePage({ user, mode, hidden, onChange, onOwn, ma
   if (mode === 'market') return <>
     {marketSearch && <p className="notice subtle">이전 기록을 연결하려면 같은 단지와 전용면적을 찾은 뒤 하트를 누르세요.</p>}
     {error && <p className="notice" role="alert">{error}</p>}
-    <Suspense fallback={<p>부동산 시장을 불러오는 중…</p>}><OfficialPropertyPanel onToggleFavorite={toggleFavorite} favoriteKeys={favoriteKeys} onOwn={onOwn}
+    <Suspense fallback={<p>부동산 시장을 불러오는 중…</p>}><OfficialPropertyPanel key={user.profile.personal?.markets.join(',') ?? ''} preferredRegions={user.profile.personal?.markets} onToggleFavorite={toggleFavorite} favoriteKeys={favoriteKeys} onOwn={onOwn}
       initialSearch={marketSearch ? { ...marketSearch, reference: favoriteReference(marketSearch) } : undefined} /></Suspense>
   </>
   if (mode === 'apartments') return <Suspense fallback={<p>관심 아파트를 불러오는 중…</p>}>
@@ -134,8 +138,13 @@ export default function RealEstatePage({ user, mode, hidden, onChange, onOwn, ma
       onHousing={(target, upgrade) => { if (setSetting({ targetApartmentId: target.id })) onHousing(upgrade) }} />
   </Suspense>
   return <div className="finance-workspace">
-    {mode === 'housing' && <Suspense fallback={<p>취득세 계산기 불러오는 중…</p>}><PropertyTaxPanel /></Suspense>}
-    {mode === 'housing' && <Suspense fallback={<p>양도세 계산기 불러오는 중…</p>}><CapitalGainsPanel /></Suspense>}
+    <HomePlanPanel key={user.profile.personal ? JSON.stringify(user.profile.personal) : ''} user={user} apartment={apartment} quote={quote} sellingId={sellingId}
+      onSelect={id => { if (setSetting({ targetApartmentId: id })) setSelected(id) }} onSell={setSellingId} onMarket={() => onMarket()}
+      onProfile={onProfile} onFinance={onFinance} onApply={onApplyPlan} />
+    <AdvancedSettings label="기존 세금 산식으로 직접 계산">
+      <Suspense fallback={<p>취득세 계산기 불러오는 중…</p>}><PropertyTaxPanel /></Suspense>
+      <Suspense fallback={<p>양도세 계산기 불러오는 중…</p>}><CapitalGainsPanel /></Suspense>
+    </AdvancedSettings>
     {apartment && <section className="panel editor-panel">
       <h2>관심 아파트 · 가격 시나리오</h2>
       <SelectField label="분석할 단지 및 전용면적" value={apartment.id} onChange={setSelected}>{housing.apartments.map(a => <option value={a.id} key={a.id}>{a.name} · {a.area}㎡</option>)}</SelectField>
@@ -155,7 +164,7 @@ export default function RealEstatePage({ user, mode, hidden, onChange, onOwn, ma
       </details>
     </section>}
     {mode === 'housing' && <>
-      <SettingsEditor title="대출·비용 가정" startOpen={!settings.ruleAsOf} summary={<>
+       <SettingsEditor title="상세 대출·비용 가정" summary={<>
          <p>연 소득 {fmt(budgetSettings.annualIncome)} · {settings.months}개월 · 금리 {settings.annualRate === null ? '미입력' : `${settings.annualRate}%`}</p>
         <p>규제와 비용은 사용자 가정이며 금융기관 승인 한도가 아닙니다.</p>
       </>}><div className="projection-config">

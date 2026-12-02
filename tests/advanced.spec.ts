@@ -279,6 +279,7 @@ test('dependent screening distinguishes unknown, eligible and duplicate claims',
 test('standard acquisition tax uses the whole home price before ownership share', async ({ page, isMobile }) => {
   await seed(page)
   await navigate(page, '주택 구매 시뮬레이션', isMobile)
+  await page.getByText('상세 설정 · 기존 세금 산식으로 직접 계산', { exact: true }).click()
   const panel = page.locator('section').filter({ has: page.getByRole('heading', { name: '주택 취득세 · 일반세율 본세 계산', exact: true }) })
   await panel.getByLabel('취득세 계산 취득일', { exact: true }).fill('2026-11-28')
   await panel.getByRole('textbox', { name: '취득세 계산 전체 주택 취득당시가액 (지분가액 아님)', exact: true }).fill('1000000000')
@@ -293,6 +294,7 @@ test('standard acquisition tax uses the whole home price before ownership share'
 test('ordinary capital gains uses remaining annual allowance and never updates actual assets', async ({ page, isMobile }) => {
   await seed(page)
   await navigate(page, '주택 구매 시뮬레이션', isMobile)
+  await page.getByText('상세 설정 · 기존 세금 산식으로 직접 계산', { exact: true }).click()
   const panel = page.locator('section').filter({ has: page.getByRole('heading', { name: '부동산 양도소득세 · 일반 과세 산식', exact: true }) })
   await panel.getByLabel('일반 양도세 양도일', { exact: true }).fill('2026-11-28')
   for (const [name, value] of [

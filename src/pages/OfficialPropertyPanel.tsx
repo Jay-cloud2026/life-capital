@@ -18,37 +18,39 @@ const resultCount = 16
 const monthLabel = propertyMonthLabel
 type MarketView = { region: string; neighborhood: string; quick: string; tenure: PropertyTenure; end: string; period: number }
 
-function restoreView(): MarketView {
+function restoreView(preferred = ''): MarketView {
   const cache = readPropertyCache()
   const last = cache.pages[0]
   const fallback: MarketView = {
-    region: districts.some(d => d.code === last?.region) ? last!.region : '11680',
-    neighborhood: '', quick: cache.area, tenure: last?.kind === 'rent' ? 'jeonse' : 'trade',
+    region: preferred || (districts.some(d => d.code === last?.region) ? last!.region : '11680'),
+    neighborhood: '', quick: preferred ? '' : cache.area, tenure: !preferred && last?.kind === 'rent' ? 'jeonse' : 'trade',
     end: monthLabel(contractMonths(thisMonth(), 2)[1]), period: 1,
   }
   try {
-    const saved = JSON.parse(sessionStorage.getItem('aftr:property-view:v1') ?? 'null')
+    const saved = JSON.parse(sessionStorage.getItem(`aftr:property-view:v1${preferred ? `:${preferred}` : ''}`) ?? 'null')
     return saved && districts.some(d => d.code === saved.region) && tenures.some(([id]) => id === saved.tenure)
       && periods.some(([value]) => value === saved.period) && /^\d{4}-(0[1-9]|1[0-2])$/.test(saved.end)
       ? { ...fallback, ...saved } : fallback
   } catch { return fallback }
 }
 
-export default function OfficialPropertyPanel({ onToggleFavorite, favoriteKeys, initialSearch, onOwn, valuationFor, onValuation }: {
+export default function OfficialPropertyPanel({ onToggleFavorite, favoriteKeys, initialSearch, preferredRegions = [], onOwn, valuationFor, onValuation }: {
   onToggleFavorite?: (reference: ApartmentReference, address: string, pages: PropertyPage[]) => 'saved' | 'removed' | null
   favoriteKeys?: ReadonlySet<string>
   initialSearch?: { name: string; area: number; reference?: ApartmentReference }
+  preferredRegions?: string[]
   onOwn?: (seed: OwnedPropertySeed) => void
   valuationFor?: { location: PropertyLocation; area: number }
   onValuation?: (estimate: MarketEstimate) => void
 }) {
   const endpoint = configuredPropertyEndpoint()
+  const preferred = preferredRegions.find(code => districts.some(item => item.code === code)) ?? ''
   const [view, setView] = useState<MarketView>(() => valuationFor ? {
     region: valuationFor.location.region, neighborhood: valuationFor.location.neighborhood, quick: '',
     tenure: 'trade' as const, end: monthLabel(contractMonths(thisMonth(), 2)[1]), period: 3,
   } : initialSearch?.reference && districts.some(item => item.code === initialSearch.reference?.region) ? {
     ...restoreView(), region: initialSearch.reference.region, neighborhood: initialSearch.reference.neighborhood, quick: '', tenure: 'trade',
-  } : restoreView())
+  } : restoreView(preferred))
   const district = districts.find(item => item.code === view.region)!
   const [province, setProvince] = useState(district.province)
   const [location, setLocation] = useState('')
@@ -110,7 +112,7 @@ export default function OfficialPropertyPanel({ onToggleFavorite, favoriteKeys, 
   async function load(refresh = false) {
     if (!endpoint || loader.current || !monthKeys.length || view.end > thisMonth()) return
     if (!valuationFor) {
-      try { sessionStorage.setItem('aftr:property-view:v1', JSON.stringify(view)) } catch { /* Optional browser preference. */ }
+      try { sessionStorage.setItem(`aftr:property-view:v1${preferred ? `:${preferred}` : ''}`, JSON.stringify(view)) } catch { /* Optional browser preference. */ }
     }
     const controller = new AbortController()
     loader.current = controller
@@ -192,6 +194,10 @@ export default function OfficialPropertyPanel({ onToggleFavorite, favoriteKeys, 
           {propertyAreas.map(item => <button type="button" className="button secondary" key={item.label}
             aria-pressed={view.quick === item.label} onClick={() => selectDistrict(item.region, '', item.label)}>{item.label}</button>)}
         </div>
+        {preferredRegions.length > 0 && <div className="market-quick" role="group" aria-label="내 관심 지역"><span>내 관심 지역</span>
+          {districts.filter(item => preferredRegions.includes(item.code)).map(item => <button type="button" key={item.code} className="button secondary"
+            aria-pressed={view.region === item.code} onClick={() => selectDistrict(item.code)}>{item.province} {item.label}</button>)}
+        </div>}
         <div className="market-period">
           <div className="segmented" role="group" aria-label="최근 계약 기간">
             {periods.map(([value, label]) => <button type="button" key={value} aria-pressed={view.period === value}

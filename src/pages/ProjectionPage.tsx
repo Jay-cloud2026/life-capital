@@ -53,7 +53,7 @@ export default function ProjectionPage({ user, hidden, onChange }: {
     {missingAssumptions && <div className="button-row"><button type="button" className="button secondary" onClick={() => setConfig({
       salaryGrowthPercent: config.salaryGrowthPercent ?? 0, expenseGrowthPercent: config.expenseGrowthPercent ?? 0,
       inflationPercent: config.inflationPercent ?? 0, cashReserve: config.cashReserve ?? 0,
-    })}>미입력 가정에 0 적용</button><p className="small-note">미입력 상승률·물가는 변화 없음(0%), 유지 현금은 0원으로 설정합니다. 기존 값은 유지합니다.</p></div>}
+     })}>현재 소득과 생활비가 그대로라고 가정</button><p className="small-note">아직 정하지 않은 상승률은 변화 없음으로 비교합니다. 이미 설정한 값은 그대로 씁니다.</p></div>}
     <AdvancedSettings label="물가·생활비·유지 현금"><div className="projection-config">
       <DecimalField label="연 물가상승률" min={-50} value={config.inflationPercent} onChange={v => setConfig({ inflationPercent: v })} />
       {!config.expensesFollowInflation && <DecimalField label="연 기본 생활비 상승률" min={-100} value={config.expenseGrowthPercent} onChange={v => setConfig({ expenseGrowthPercent: v })} />}

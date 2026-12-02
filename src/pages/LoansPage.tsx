@@ -12,8 +12,8 @@ import { CheckField, DecimalField, FinanceMetric, MoneyField, newId, PrivacyCove
 const ProjectionChart = lazy(() => import('../components/ProjectionChart'))
 type Draft = Omit<Loan, 'balance' | 'annualRate'> & { balance: number | null; annualRate: number | null }
 const methodLabel = { annuity: '원리금균등', equalPrincipal: '원금균등', interestOnly: '만기일시' }
-export default function LoansPage({ wealth, hidden, onChange }: {
-  wealth: WealthData; hidden: boolean; onChange: (value: WealthData) => boolean
+export default function LoansPage({ wealth, hidden, onChange, onHousing }: {
+  wealth: WealthData; hidden: boolean; onChange: (value: WealthData) => boolean; onHousing: () => void
 }) {
   const [draft, setDraft] = useState<Draft | null>(null)
   const [selected, setSelected] = useState('')
@@ -51,6 +51,7 @@ export default function LoansPage({ wealth, hidden, onChange }: {
     <div className="finance-results"><FinanceMetric label="등록 대출 잔액" value={registeredDebt} hidden={hidden} /><FinanceMetric label="예상 총 남은 이자" value={interest} hidden={hidden} note="입력 금리 경로·중도상환 반영" /><FinanceMetric label="예상 중도상환 수수료" value={fees} hidden={hidden} note="사용자 고정 수수료율 가정" /><div className="finance-metric"><span>등록 대출 수</span><strong>{wealth.loans.length}<em>건</em></strong><small>잔액은 현재 보유 부채이며 신규 수입이 아닙니다</small></div></div>
     <section className="panel editor-panel"><h2>부채 집계 기준</h2>
       <p className="small-note">대출을 등록하면 기존 총부채 요약 대신 등록한 대출의 잔액과 약정 상환을 홈·현금흐름·미래 자산에 자동 반영합니다.</p>
+      <p className="small-note">새로 받을 주택 대출은 아직 보유 부채가 아닙니다. <button className="text-button" onClick={onHousing}>내 집 계획에서 조건 비교</button></p>
       {!wealth.loans.length && <CheckField label="등록 대출 없음 (이전 부채 요약 대신 0원 적용)" checked={wealth.useLoans} onChange={useLoans => onChange({ ...wealth, useLoans })} />}
       {rentalLiability > 0 && <p className="input-summary">임차인 보증금 반환 의무 <strong>{fmt(rentalLiability)}</strong><small>대출 잔액과 구분되며 총부채에 자동 반영합니다.</small></p>}
     </section>

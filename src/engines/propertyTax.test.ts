@@ -18,7 +18,7 @@ describe('verified article 11 standard home acquisition tax', () => {
   })
   it('rejects unknown policy scope, unverified dates and malformed money/share', () => {
     expect(() => estimateStandardAcquisition('2026-11-28', 1e9, 100, false)).toThrow()
-    for (const date of ['2026-06-30', '2026-11-29', '2026-02-30']) expect(() => estimateStandardAcquisition(date, 1e9, 100, true)).toThrow()
+    for (const date of ['2026-06-30', '2026-12-03', '2026-02-30']) expect(() => estimateStandardAcquisition(date, 1e9, 100, true)).toThrow()
     for (const share of [0, -1, 101, NaN, 0.001]) expect(() => calc(1e9, share)).toThrow()
     expect(() => calc(0)).toThrow()
   })

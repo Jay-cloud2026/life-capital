@@ -4,6 +4,17 @@ import type { SimulationData } from './simulation'
 
 export type Theme = 'light' | 'dark' | 'system'
 
+export interface PersonalProfile {
+  residence: string
+  markets: string[]
+  marital: 'single' | 'married' | 'recent' | 'engaged' | ''
+  children: '0' | '1' | '2+' | ''
+  latestBirth: string
+  homes: '0' | '1' | '2+' | ''
+  firstHome: 'yes' | 'no' | ''
+  coIncome?: number | null
+}
+
 /** Financial amounts are KRW. null means unknown; 0 means an explicitly entered zero. */
 export interface Profile {
   age: number | null
@@ -20,6 +31,7 @@ export interface Profile {
   retirementAge: number | null
   targetAssets: number | null
   region: string
+  personal?: PersonalProfile
 }
 
 export interface AssetRecord {

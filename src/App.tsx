@@ -3,12 +3,13 @@ import {
   ArrowDownLeft, ArrowRight, BarChart3, BriefcaseBusiness, Building2,
   CalendarDays, Check, ChevronRight, CircleHelp, Clock3, CreditCard, Download, Eye,
   EyeOff, Flag, FlaskConical, Home, Landmark, Layers3, Menu, Moon, Plus, Settings2,
-   ShieldCheck, SlidersHorizontal, Sun, Target, TrendingUp, Upload, Wallet, X,
+   ShieldCheck, SlidersHorizontal, Sun, Target, TrendingUp, Upload, UserRound, Wallet, X,
 } from 'lucide-react'
 import { createDemoData, createEmptyState } from './domain/defaults'
 import type { AssetRecord, Profile, StoredState, Theme } from './domain/types'
 import type { FinanceData } from './domain/finance'
 import type { Apartment } from './domain/housing'
+import type { HousingStrategy } from './domain/transactions'
 import { assetBucket, createWealth, type WealthData } from './domain/wealth'
 import { createSimulation, type SimulationData } from './domain/simulation'
 import { projectCurrent } from './engines/projection'
@@ -21,6 +22,7 @@ import { parseWealth } from './storage/wealthValidation'
 import { parseSimulation } from './storage/simulationValidation'
 import { Modal } from './components/Modal'
 import { NumberInput, ProfileForm } from './components/ProfileForm'
+import { newId } from './components/FinanceFields'
 import { BrandLoading } from './components/BrandLoading'
 
 const AssetChart = lazy(() => import('./components/AssetChart'))
@@ -232,9 +234,17 @@ export default function App() {
     if (privacy) { setToast('정보 가리기를 해제한 뒤 수정할 수 있습니다.'); return }
     setEditing(true)
   }
-  function saveProfile(profile: Profile) {
+  function saveProfile(profile: Profile, openingCash: number | null) {
+    const wealth: WealthData = openingCash !== null && !user.wealth.accounts.length && user.profile.cash === null
+      ? { ...user.wealth, recordedAssetBuckets: [...new Set([...(user.wealth.recordedAssetBuckets ?? []), 'cash' as const])],
+        accounts: [{ id: newId(), name: '입출금 잔액', kind: 'cash', value: openingCash, principal: null,
+          monthlyContribution: 0, annualReturnPercent: 0, annualDistributionPercent: 0, distributionTaxPercent: 0, annualFeePercent: 0,
+          distributionMode: 'cash', liquid: true, availableFrom: null, housingEligible: true }] }
+      : user.wealth
+    try { parseBackup(JSON.stringify({ ...state, user: { ...user, profile, wealth } })) }
+    catch (error) { setToast(error instanceof Error ? error.message : '내 정보를 확인해 주세요.'); return }
     if (demo) setDemoData(data => ({ ...data, profile }))
-    else update(s => ({ ...s, user: { ...s.user, profile, onboardingDismissed: true } }))
+    else update(s => ({ ...s, user: { ...s.user, profile, wealth, onboardingDismissed: true } }))
     setEditing(false); setOnboarding(false)
     setToast(demo ? '데모 설정을 변경했습니다. 실제 정보에는 반영되지 않습니다.' : '내 정보를 반영했습니다.')
   }
@@ -287,6 +297,26 @@ export default function App() {
       return true
     } catch (error) {
       setToast(error instanceof Error ? error.message : '시뮬레이션 설정을 확인하세요.')
+      return false
+    }
+  }
+  function applyHomePlan(plan: HousingStrategy) {
+    const housing = user.simulation.housing
+    try {
+      const simulation = parseSimulation({ ...user.simulation, housing: {
+        ...housing, strategies: [...housing.strategies, plan], activeStrategyId: plan.id,
+      } })
+      const config = user.wealth.projection
+      const wealth = parseWealth({ ...user.wealth, projection: {
+        ...config, inflationPercent: config.inflationPercent ?? 0, salaryGrowthPercent: config.salaryGrowthPercent ?? 0,
+        expenseGrowthPercent: config.expenseGrowthPercent ?? 0, cashReserve: config.cashReserve ?? 0,
+      } })
+      parseBackup(JSON.stringify({ ...state, user: { ...user, simulation, wealth } }))
+      if (demo) setDemoData(previous => ({ ...previous, simulation, wealth }))
+      else update(previous => ({ ...previous, user: { ...previous.user, simulation, wealth } }))
+      return true
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : '주택 계획을 확인해 주세요.')
       return false
     }
   }
@@ -373,6 +403,7 @@ export default function App() {
           <span className={`save-state ${storageError ? 'error' : ''}`}><span />{storageError ? '저장 확인 필요' : '로컬 자동 저장'}</span>
           <button className={`demo-toggle ${demo ? 'selected' : ''}`} onClick={toggleDemo} aria-pressed={demo}><FlaskConical size={14} /><span>{demo ? '데모 종료' : '데모 보기'}</span></button>
           <span className="toolbar-divider" />
+          {pageId !== 'home' && <button className="icon-button" title="내 프로필 편집" aria-label="내 프로필 편집" onClick={edit}><UserRound size={19} /></button>}
           <button className="icon-button" title={privacy ? '정보 표시' : '정보 가리기'} aria-label={privacy ? '정보 표시' : '정보 가리기'} onClick={() => update(s => ({ ...s, preferences: { ...s.preferences, privacy: !privacy } }))}>{privacy ? <EyeOff size={19} /> : <Eye size={19} />}</button>
           <button className="icon-button theme-toggle" title="화면 테마 전환" aria-label="화면 테마 전환" onClick={() => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark')}><Sun className="sun-icon" size={19} /><Moon className="moon-icon" size={19} /></button>
         </div>
@@ -382,7 +413,9 @@ export default function App() {
         {demo && <div className="demo-banner"><FlaskConical size={16} /><span><strong>데모 모드</strong> 모든 수치는 가상의 예시이며, 실제 정보와 분리되어 있습니다.</span><button onClick={toggleDemo}>내 데이터로 돌아가기 <ArrowRight size={14} /></button></div>}
         {pageId === 'home' ? <div className="page-heading home-heading">
           <div className="hero-statement"><div className="eyebrow hero-brand">AFTR.</div><h1 aria-label="See what comes next.">See what<br />comes next.</h1></div>
-          <div className="hero-intro"><p className="hero-korean">오늘의 선택, 내일의 자산.</p><p className="hero-description">당신의 소득부터 미래의 자산까지.<br />아직 오지 않은 내일을 시뮬레이션하세요.</p><button className="button primary" onClick={edit}>내 정보 설정 <ArrowRight size={16} /></button><span className="hero-footnote">미래를 정하는 대신, 가능성을 살펴보세요.</span></div>
+          <div className="hero-intro"><p className="hero-korean">오늘의 선택, 내일의 자산.</p><p className="hero-description">당신의 소득부터 미래의 자산까지.<br />아직 오지 않은 내일을 시뮬레이션하세요.</p>
+            <div className="button-row"><button className="button primary" onClick={edit}>내 정보 설정 <ArrowRight size={16} /></button><button className="button secondary" onClick={() => navigate('housing')}>내 집 계획 시작</button></div>
+            <span className="hero-footnote">미래를 정하는 대신, 가능성을 살펴보세요.</span></div>
         </div> : <div className="page-heading">
            <div><h1>{currentPage.title}</h1></div>
          </div>}
@@ -454,18 +487,18 @@ export default function App() {
           {pageId === 'salary' ? <SalaryPage key={demo ? 'demo' : 'real'} finance={user.finance} profile={p} wealth={user.wealth} hidden={privacy} onChange={setFinance} onEditProfile={edit} onGrowthSettings={() => navigate('projection')} /> : <CashFlowPage key={demo ? 'demo' : 'real'} user={user} hidden={privacy} onChange={setFinance} onEditProfile={edit} />}
         </Suspense>}
         {['assets', 'loans', 'projection'].includes(pageId) && <Suspense fallback={<BrandLoading />}>
-          {pageId === 'assets' ? <AssetsPage key={demo ? 'demo' : 'real'} wealth={user.wealth} profile={p} hidden={privacy} onChange={setWealth} onOwned={() => navigate('owned')} /> : pageId === 'loans' ? <LoansPage key={demo ? 'demo' : 'real'} wealth={user.wealth} hidden={privacy} onChange={setWealth} /> : <ProjectionPage key={demo ? 'demo' : 'real'} user={user} hidden={privacy} onChange={setWealth} />}
+          {pageId === 'assets' ? <AssetsPage key={demo ? 'demo' : 'real'} wealth={user.wealth} profile={p} hidden={privacy} onChange={setWealth} onOwned={() => navigate('owned')} /> : pageId === 'loans' ? <LoansPage key={demo ? 'demo' : 'real'} wealth={user.wealth} hidden={privacy} onChange={setWealth} onHousing={() => navigate('housing')} /> : <ProjectionPage key={demo ? 'demo' : 'real'} user={user} hidden={privacy} onChange={setWealth} />}
         </Suspense>}
         {['scenarios', 'goals', 'timeline'].includes(pageId) && <Suspense fallback={<BrandLoading />}>
           {pageId === 'scenarios' ? <ScenariosPage key={demo ? 'demo' : 'real'} user={user} hidden={privacy} onChange={setSimulation} /> : pageId === 'goals' ? <GoalsPage key={demo ? 'demo' : 'real'} user={user} hidden={privacy} onChange={setSimulation} onHousing={() => navigate('housing')} /> : <TimelinePage key={demo ? 'demo' : 'real'} user={user} hidden={privacy} onChange={setSimulation} />}
         </Suspense>}
         {['market', 'apartments', 'housing'].includes(pageId) && <Suspense fallback={<BrandLoading />}><RealEstatePage key={`${demo}:${pageId}`} mode={pageId as 'market' | 'apartments' | 'housing'} user={user} hidden={privacy} onChange={setSimulation}
-          marketSearch={marketSearch} upgrade={upgrade}
+          marketSearch={marketSearch} upgrade={upgrade} onProfile={edit} onFinance={navigate} onApplyPlan={applyHomePlan}
           onMarket={apartment => { navigate('market'); setMarketSearch(apartment) }}
           onHousing={upgrade => { navigate('housing'); setUpgrade(upgrade) }}
           onOwn={seed => { navigate('owned'); setOwnedSeed(seed) }} /></Suspense>}
         {pageId === 'owned' && <Suspense fallback={<BrandLoading />}><OwnedPropertiesPage key={demo ? 'demo' : 'real'} wealth={user.wealth}
-          hidden={privacy} initialSeed={ownedSeed} onChange={setWealth} onSearch={() => navigate('market')} onHousing={() => navigate('housing')}
+          hidden={privacy} initialSeed={ownedSeed} onChange={setWealth} onSearch={() => navigate('market')} onHousing={() => { navigate('housing'); setUpgrade(true) }}
           onAssets={() => navigate('assets')} /></Suspense>}
         {pageId === 'freedom' && <Suspense fallback={<BrandLoading />}><AnalysisPage key={demo ? 'demo' : 'real'} user={user} hidden={privacy} onChange={setSimulation} /></Suspense>}
         {pageId === 'records' && <section className="panel records-panel">
@@ -511,7 +544,7 @@ export default function App() {
         </button>
       </nav>
     </div>
-    {(editing || onboarding) && <Modal title={onboarding ? '나의 첫 번째 재무 스페이스' : demo ? '데모 기본 정보' : '내 기본 정보'} onClose={() => onboarding ? skipOnboarding() : setEditing(false)} wide><ProfileForm profile={p} onboarding={onboarding} onSave={saveProfile} onSkip={() => onboarding ? skipOnboarding() : setEditing(false)} /></Modal>}
+    {(editing || onboarding) && <Modal title={onboarding ? '나의 첫 번째 재무 스페이스' : demo ? '데모 기본 정보' : '내 기본 정보'} onClose={() => onboarding ? skipOnboarding() : setEditing(false)} wide><ProfileForm user={user} onboarding={onboarding} onSave={saveProfile} onSkip={() => onboarding ? skipOnboarding() : setEditing(false)} /></Modal>}
     {confirm && <Modal title={confirm === 'reset' ? '모든 데이터를 초기화할까요?' : '백업으로 복원할까요?'} onClose={() => { setConfirm(null); setPendingRestore(null) }}><div className="form-body"><p>{confirm === 'reset' ? '이 브라우저의 실제 금융정보, 월별 기록, 화면 설정이 삭제됩니다. 이 작업은 되돌릴 수 없습니다.' : '현재 실제 정보와 기록이 백업 내용으로 교체됩니다. 현재 데이터를 먼저 백업했는지 확인하세요.'}</p>{confirm === 'restore' && pendingRestore && <p className="muted">백업 기준: {new Date(pendingRestore.updatedAt).toLocaleString('ko-KR')} · 자산 기록 {pendingRestore.user.records.length}건</p>}</div><div className="modal-footer"><button className="button secondary" onClick={() => { setConfirm(null); setPendingRestore(null) }}>취소</button><button className={`button ${confirm === 'reset' ? 'danger' : 'primary'}`} onClick={performConfirm}>{confirm === 'reset' ? '전체 초기화' : '복원 실행'}</button></div></Modal>}
     {recordOpen && <Modal title={demo ? '데모 자산 기록 추가' : '월별 실제 자산 기록'} onClose={() => setRecordOpen(false)}><form onSubmit={e => { e.preventDefault(); saveRecord() }}><div className="form-body"><p className="muted">해당 월말에 직접 확인한 잔액을 입력하세요. 현재 기본 정보와는 별도로 저장됩니다.</p><label className="field"><span>기준 월</span><input aria-label="기준 월" type="month" required value={recordDraft.month} max={currentMonth} onChange={e => setRecordDraft(r => ({ ...r, month: e.target.value }))} /></label><NumberInput label="기록할 총자산" value={recordDraft.assets} onChange={assets => setRecordDraft(r => ({ ...r, assets }))} /><NumberInput label="기록할 총부채" value={recordDraft.debt} onChange={debt => setRecordDraft(r => ({ ...r, debt }))} /><p className="small-note">동일 월 기록은 덮어쓰지 않습니다. 예측 스냅샷이 아닌 사용자 확인 기록입니다.</p></div><div className="modal-footer"><button type="button" className="button secondary" onClick={() => setRecordOpen(false)}>취소</button><button type="submit" className="button primary" disabled={recordDraft.assets === null || recordDraft.debt === null}>기록 저장</button></div></form></Modal>}
     <div className="toast-region" role="status" aria-live="polite">{toast && <div className="toast"><Check size={16} />{toast}</div>}</div>

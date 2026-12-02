@@ -1,5 +1,5 @@
-import districtNames from '../data/propertyRegions.json'
-import neighborhoods from '../data/propertyNeighborhoods.json'
+import districtNames from '../data/propertyRegions.json' with { type: 'json' }
+import neighborhoods from '../data/propertyNeighborhoods.json' with { type: 'json' }
 import { normalizedName } from './propertyMarket'
 
 export const provinces = ['서울', '부산', '대구', '인천', '광주', '대전', '울산', '세종', '경기', '강원',
